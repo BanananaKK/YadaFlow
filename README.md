@@ -6,7 +6,7 @@ YadaFlow 是一款面向雅迪五寸 TFT 仪表的投屏应用。iPhone 可将 C
 
 | 平台 | 发布页 | 安装要求 |
 | --- | --- | --- |
-| iPhone | [iOS 1.0.0 · IPA](https://github.com/BanananaKK/YadaFlow/releases/tag/YadaFlow) | iOS 16.0 或更高版本，arm64 |
+| iPhone | [iOS 1.0.1 · IPA](https://github.com/BanananaKK/YadaFlow/releases/tag/ios-v1.0.1) | iOS 16.0 或更高版本，arm64 |
 | Android | [Android 1.0.0 · APK](https://github.com/BanananaKK/YadaFlow/releases/tag/YadaFlow_Android) | Android 8.0 或更高版本 |
 
 在对应发布页的 **Assets** 区域下载安装包。
