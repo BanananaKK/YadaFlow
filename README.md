@@ -1,6 +1,6 @@
 # YadaFlow
 
-YadaFlow 是一款面向雅迪五寸 TFT 仪表的投屏应用。iPhone 可将 CarPlay 的导航和媒体界面投到仪表，Android 手机可投送本机 CarLife 画面。两端都可以单独投送骑行表盘。
+YadaFlow 是一款面向雅迪四点三寸、五寸、六寸、七寸 仪表的投屏应用。iPhone 可将 CarPlay 的导航和媒体界面投到仪表，Android 手机可投送本机 CarLife 画面。两端都可以单独投送骑行表盘。
 
 ## 下载
 
