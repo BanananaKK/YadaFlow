@@ -25,6 +25,7 @@
   <a href="#displays">仪表适配</a> ·
   <a href="#dashboard">骑行表盘</a> ·
   <a href="#bms">BMS 支持</a> ·
+  <a href="#source">源码构建</a> ·
   <a href="#faq">常见问题</a> ·
   <a href="https://github.com/BanananaKK/YadaFlow/issues">反馈问题</a> ·
   <a href="#support">打赏作者</a>
@@ -80,6 +81,11 @@ M Power 表盘可独立投屏。iPhone 支持日间和夜间模式，可以查�
 | Android 1.0.3 | 蚂蚁、嘉佰达、极空、彦阳保护板，以及蓝宝、陆行、电岭电量计的兼容型号 |
 
 Android 连接入口为「骑行仪表盘 → 电池 BMS（只读）」。扫描后选择自己的保护板或电量计，收到有效数据后即可在表盘查看读数。
+
+<a id="source"></a>
+## 源码构建
+
+[iOS 1.0.2 · Build 37 源码](ios/) 提供 Xcode 工程、测试与许可文件。请在 `ios/` 目录下按[构建说明](ios/SOURCE-BUILD.md)操作。源码不含 MFi 配件认证身份和 Apple 签名材料。
 
 <a id="faq"></a>
 ## 常见问题
