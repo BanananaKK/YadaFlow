@@ -15,20 +15,22 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/BanananaKK/YadaFlow/releases/download/YadaFlow_iOS_1.0.2/YadaFlow-iOS-1.0.2.ipa"><img alt="下载 iOS 1.0.2 IPA" src="https://img.shields.io/badge/iOS%201.0.2-下载%20IPA-147CE5?style=for-the-badge&amp;logo=apple&amp;logoColor=white"></a>
-  <a href="https://github.com/BanananaKK/YadaFlow/releases/download/YadaFlow_Android_1.0.3/YadaFlow-Android-1.0.3.apk"><img alt="下载 Android 1.0.3 APK" src="https://img.shields.io/badge/Android%201.0.3-下载%20APK-159A65?style=for-the-badge&amp;logo=android&amp;logoColor=white"></a>
+  <a href="https://github.com/BanananaKK/YadaFlow/releases"><img alt="GitHub Releases · 官方下载" src="https://img.shields.io/badge/GitHub%20Releases-%E5%AE%98%E6%96%B9%E4%B8%8B%E8%BD%BD-268BD2?style=for-the-badge&amp;logo=github&amp;logoColor=white"></a>
+  <a href="https://github.com/BanananaKK/YadaFlow/releases/download/YadaFlow_iOS_1.0.2/YadaFlow-iOS-1.0.2.ipa"><img alt="下载 iOS 1.0.2 IPA" src="https://img.shields.io/badge/iOS%201.0.2-%E4%B8%8B%E8%BD%BD%20IPA-147CE5?style=for-the-badge&amp;logo=apple&amp;logoColor=white"></a>
+  <a href="https://github.com/BanananaKK/YadaFlow/releases/download/YadaFlow_Android_1.0.3/YadaFlow-Android-1.0.3.apk"><img alt="下载 Android 1.0.3 APK" src="https://img.shields.io/badge/Android%201.0.3-%E4%B8%8B%E8%BD%BD%20APK-159A65?style=for-the-badge&amp;logo=android&amp;logoColor=white"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/BanananaKK/YadaFlow/releases">全部版本</a> ·
   <a href="#start">快速上手</a> ·
   <a href="#displays">仪表适配</a> ·
   <a href="#dashboard">骑行表盘</a> ·
+  <a href="#amap">高德骑行导航</a> ·
   <a href="#bms">BMS 支持</a> ·
   <a href="#source">源码构建</a> ·
   <a href="#faq">常见问题</a> ·
   <a href="https://github.com/BanananaKK/YadaFlow/issues">反馈问题</a> ·
-  <a href="#support">打赏作者</a>
+  <a href="#credits">致谢</a> ·
+  <a href="#support">请喝咖啡</a>
 </p>
 
 <a id="start"></a>
@@ -70,6 +72,22 @@ iOS 版曾在雅迪 T35 二代 Y-G（仪表固件 1.43）上验证投屏出画�
 
 M Power 表盘可独立投屏。iPhone 支持日间和夜间模式，可以查看 GPS 车速、本次里程和骑行时长，使用 CarPlay 时也能切回原会话。Android 可在首页调整表盘风格、音乐权限和高德导航配置。
 
+<a id="amap"></a>
+## 高德骑行导航
+
+只用 CarPlay、CarLife 或查看骑行数据，可以跳过这一步。要在 YadaFlow 表盘里搜索地点、规划电动自行车路线，请先准备一个高德 **Web 服务 Key**。
+
+1. 登录[高德开放平台控制台](https://console.amap.com/)，按页面提示完成账号认证。在「应用管理 → 我的应用」里新建应用，名称可以填 YadaFlow。
+2. 在应用下添加 Key，服务平台选择 **Web 服务**。即便用的是手机，也请避开 iOS SDK、Android SDK 和 Web 端 JS API 这几个选项。创建后复制 Key 一栏的 32 位字符。[查看高德申请指南](https://lbs.amap.com/api/webservice/create-project-and-key)
+3. 在手机上按下表保存 Key，允许定位并保持联网。搜索一个附近的地点，点选正确的地址，确认表盘能显示路线和转向提示。
+
+| 手机 | 在哪里填写 | 以后如何更换 |
+| --- | --- | --- |
+| iPhone | 打开骑行表盘，点「高德骑行导航」，粘贴 Key 后点「保存」 | 再次进入导航，点「更换高德 Key」 |
+| Android | 在首页点「高德 Key」，粘贴后点「保存 Key」 | 回到同一面板，可覆盖或删除已保存的 Key |
+
+> **已保存却搜不到地点？** 先确认 Key 的平台类型，再检查连接仪表 Wi-Fi 后手机是否仍能访问互联网。搜索与路线规划会向高德发送相关位置或目的地信息。反馈问题时请遮住 Key 和个人地址。
+
 <a id="bms"></a>
 ## BMS 支持
 
@@ -86,6 +104,8 @@ Android 连接入口为「骑行仪表盘 → 电池 BMS（只读）」。扫描
 ## 源码构建
 
 [iOS 1.0.2 · Build 37 源码](ios/) 提供 Xcode 工程、测试与许可文件。请在 `ios/` 目录下按[构建说明](ios/SOURCE-BUILD.md)操作。源码不含 MFi 配件认证身份和 Apple 签名材料。
+
+[Android 1.0.3 · Build 11 源码](android/) 包含原生仪表投屏、独立表盘与第三方 BMS 只读功能，不包含雅迪原车蓝牙遥测。构建环境和命令见 [Android 构建说明](android/README.md)。
 
 <a id="faq"></a>
 ## 常见问题
@@ -112,18 +132,32 @@ Android 连接入口为「骑行仪表盘 → 电池 BMS（只读）」。扫描
 </details>
 
 <a id="credits"></a>
-## 项目来源
+## 致谢与参考项目
 
 YadaFlow 基于 [CarWithin](https://github.com/xmz28/CarWithin)，CarWithin 基于 tds-car-kit。项目保留上游署名和 AGPL-3.0-only 许可，第三方组件沿用各自的许可。YadaFlow 独立维护，与雅迪、Apple 无官方关联。
 
-<a id="support"></a>
-## 打赏作者
+感谢以下项目的作者和维护者。两端的具体引用、改动与许可见 [iOS 第三方声明](ios/THIRD_PARTY_NOTICES.txt) 和 [Android 第三方声明](android/THIRD_PARTY_NOTICES.md)。
 
-如果 YadaFlow 对你有帮助，欢迎点个 Star、反馈使用体验，或自愿打赏支持后续开发与仪表适配。
+| 项目 | YadaFlow 用到的部分 |
+| --- | --- |
+| [xmz28/CarWithin](https://github.com/xmz28/CarWithin) | 双端投屏工程基础、手机车联组件识别和部分电池数据适配 |
+| [xmz28/ninebot_pro](https://github.com/xmz28/ninebot_pro) | 仪表连接、视频传输与相关测试 |
+| [CarNine](https://github.com/xiaolu5hao/CarNine-Ninebot) · [OpenXPlay-Stream](https://github.com/OpenXPlay/OpenXPlay-Stream) | Android CarLife 会话与软件解码、iOS CarLife 输出和中继协议 |
+| [PlayPort](https://github.com/youcci/playport) · [DiPlay](https://github.com/shihabal3amri/DiPlay) · [xcertplay](https://github.com/shilapi/xcertplay) | iOS 配对、音视频传输及控制消息的实现参考 |
+| [skywind3000/kcp](https://github.com/skywind3000/kcp) · [attaswift/BigInt](https://github.com/attaswift/BigInt) | 可靠传输与大整数运算 |
+| [lswlc33/maibms](https://github.com/lswlc33/maibms) · [彦阳协议讨论](https://github.com/xmz28/CarWithin/issues/67) | 保护板与电量计的只读协议、字段解析及测试样例 |
+| [NinebotEnhance](https://github.com/wx9614-cell/NinebotEnhance) · [micro-ecc](https://github.com/kmackay/micro-ecc) · [Bouncy Castle](https://www.bouncycastle.org/) | 电岭电量计协议适配和相关加密运算 |
+
+也感谢提供仪表尺寸、固件版本、连接日志和实车反馈的车友。不同车型的画面裁切和连接问题，离不开这些具体的测试记录。
+
+<a id="support"></a>
+## 请喝咖啡
+
+如果 YadaFlow 让你的骑行更方便，欢迎给项目点个 Star，或者请我喝杯咖啡。感谢你支持后续开发与实车适配。
 
 | 支付宝 | 微信 |
 | :---: | :---: |
 | <img src="docs/support/yadea-tip-alipay.jpg" alt="支付宝收款码" width="156"> | <img src="docs/support/yadea-tip-wechat.jpg" alt="微信收款码" width="156"> |
 | [打开支付宝链接](https://qr.alipay.com/fkx154025up47jvwdhfaoc7) | [查看微信收款码大图](docs/support/yadea-tip-wechat.jpg) |
 
-打赏完全自愿，不影响下载、使用与更新。
+支持完全自愿，不影响下载、使用与更新。

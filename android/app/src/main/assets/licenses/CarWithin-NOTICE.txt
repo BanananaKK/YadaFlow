@@ -1,0 +1,3 @@
+YadaFlow Android is based on CarWithin Android.
+CarWithin Copyright © 2026 xmz28
+Licensed under the GNU Affero General Public License, version 3 only.
