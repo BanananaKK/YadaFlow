@@ -4,7 +4,7 @@
 
 <h1 align="center">YadaFlow</h1>
 
-<p align="center"><strong>雅迪仪表投屏与自定义骑行表盘 · iOS / Android</strong></p>
+<p align="center"><strong>仪表投屏与自定义骑行表盘 · iOS / Android</strong></p>
 
 <p align="center">
   <a href="https://github.com/BanananaKK/YadaFlow/stargazers"><img alt="GitHub Stars" src="https://img.shields.io/github/stars/BanananaKK/YadaFlow?style=flat-square&amp;logo=github&amp;label=Stars&amp;color=F5A623"></a>
