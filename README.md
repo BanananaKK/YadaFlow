@@ -43,6 +43,51 @@
 | iPhone | [iOS 1.0.2 · IPA](https://github.com/BanananaKK/YadaFlow/releases/tag/YadaFlow_iOS_1.0.2) | iOS 16.0 或更高版本，arm64 |
 | Android | [Android 1.0.3 · APK](https://github.com/BanananaKK/YadaFlow/releases/tag/YadaFlow_Android_1.0.3) | Android 8.0 或更高版本 |
 
+<div align="center">
+
+  <a href="https://pan.quark.cn/s/af74b12557d2">
+    <img src="https://img.shields.io/badge/国内高速下载-夸克网盘-FF6B00?style=for-the-badge" alt="夸克网盘下载">
+  </a>
+  &nbsp;
+  <a href="https://pan.baidu.com/s/14yMZzeS1cn-NLVWo1uepGw?pwd=1J58">
+    <img src="https://img.shields.io/badge/国内高速下载-百度网盘-2864F0?style=for-the-badge" alt="百度网盘下载">
+  </a>
+  &nbsp;
+  <a href="https://github.com/BanananaKK/YadaFlow/releases">
+    <img src="https://img.shields.io/badge/GitHub-Releases-181717?style=for-the-badge&logo=github&logoColor=white" alt="GitHub 官方下载">
+  </a>
+
+  <p>
+    <a href="https://pan.quark.cn/s/af74b12557d2"><strong>夸克网盘下载</strong></a>
+    ·
+    <a href="https://pan.baidu.com/s/14yMZzeS1cn-NLVWo1uepGw?pwd=1J58"><strong>百度网盘下载</strong></a>
+    ·
+    <a href="https://github.com/BanananaKK/YadaFlow/releases"><strong>GitHub 官方下载</strong></a>
+  </p>
+
+</div>
+
+> [!TIP]
+> **📥 YadaFlow 安装包下载（iOS IPA / Android APK）**
+>
+> 国内用户推荐使用网盘下载，无需科学上网。
+>
+> - 🟠 **夸克网盘**：[点击下载](https://pan.quark.cn/s/af74b12557d2)
+> - 🔵 **百度网盘**：[点击下载](https://pan.baidu.com/s/14yMZzeS1cn-NLVWo1uepGw?pwd=1J58)　提取码：`1J58`
+> - ⚫ **GitHub 官方源**：[查看全部版本](https://github.com/BanananaKK/YadaFlow/releases)
+
+## 📦 最新版本
+
+| 平台 | 最新版本 | 下载地址 |
+| :---: | :---: | :---: |
+| 🍎 iOS | 1.0.3 | [夸克网盘](https://pan.quark.cn/s/af74b12557d2) · [百度网盘](https://pan.baidu.com/s/14yMZzeS1cn-NLVWo1uepGw?pwd=1J58) · [GitHub](https://github.com/BanananaKK/YadaFlow/releases/tag/YadaFlow_iOS_1.0.3) |
+| 🤖 Android | 1.0.4 | [夸克网盘](https://pan.quark.cn/s/af74b12557d2) · [百度网盘](https://pan.baidu.com/s/14yMZzeS1cn-NLVWo1uepGw?pwd=1J58) · [GitHub](https://github.com/BanananaKK/YadaFlow/releases/tag/YadaFlow_Android_1.0.4) |
+
+> [!NOTE]
+> - iOS 用户请下载 `.ipa` 文件，签名后侧载安装。
+> - Android 用户请下载 `.apk` 文件，直接安装。
+> - 百度网盘提取码为 `1J58`。
+
 ### iPhone
 
 1. 下载 IPA，签名后侧载安装。首次打开时，允许访问本地网络。
