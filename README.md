@@ -1,4 +1,36 @@
-<div align="center">
+<p align="center">
+  <img src="docs/images/yadaflow-app-icon.png" width="112" height="112" alt="YadaFlow App 图标">
+</p>
+
+<h1 align="center">YadaFlow</h1>
+
+<p align="center"><strong>仪表投屏与自定义骑行表盘 · iOS / Android</strong></p>
+
+<p align="center">
+  <a href="https://github.com/BanananaKK/YadaFlow/stargazers"><img alt="GitHub Stars" src="https://img.shields.io/github/stars/BanananaKK/YadaFlow?style=flat-square&amp;logo=github&amp;label=Stars&amp;color=F5A623"></a>
+  <a href="https://github.com/BanananaKK/YadaFlow/releases/tag/YadaFlow_iOS_1.0.2"><img alt="iOS 16.0+" src="https://img.shields.io/badge/iOS-16.0%2B-147CE5?style=flat-square&amp;logo=apple"></a>
+  <a href="https://github.com/BanananaKK/YadaFlow/releases/tag/YadaFlow_Android_1.0.3"><img alt="Android 8.0+" src="https://img.shields.io/badge/Android-8.0%2B-159A65?style=flat-square&amp;logo=android&amp;logoColor=white"></a>
+  <a href="#bms"><img alt="蓝牙 BMS 只读" src="https://img.shields.io/badge/BMS-Read%20Only-0891B2?style=flat-square&amp;logo=bluetooth&amp;logoColor=white"></a>
+  <a href="#credits"><img alt="AGPL-3.0-only" src="https://img.shields.io/badge/License-AGPL--3.0--only-6955C6?style=flat-square"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/BanananaKK/YadaFlow/releases"><img alt="GitHub Releases · 官方下载" src="https://img.shields.io/badge/GitHub%20Releases-%E5%AE%98%E6%96%B9%E4%B8%8B%E8%BD%BD-268BD2?style=for-the-badge&amp;logo=github&amp;logoColor=white"></a>
+  <a href="https://github.com/BanananaKK/YadaFlow/releases/download/YadaFlow_iOS_1.0.2/YadaFlow-iOS-1.0.2.ipa"><img alt="下载 iOS 1.0.2 IPA" src="https://img.shields.io/badge/iOS%201.0.2-%E4%B8%8B%E8%BD%BD%20IPA-147CE5?style=for-the-badge&amp;logo=apple&amp;logoColor=white"></a>
+  <a href="https://github.com/BanananaKK/YadaFlow/releases/download/YadaFlow_Android_1.0.3/YadaFlow-Android-1.0.3.apk"><img alt="下载 Android 1.0.3 APK" src="https://img.shields.io/badge/Android%201.0.3-%E4%B8%8B%E8%BD%BD%20APK-159A65?style=for-the-badge&amp;logo=android&amp;logoColor=white"></a>
+</p>
+
+<p align="center">
+  <a href="#start">快速上手</a> ·
+  <a href="#displays">仪表适配</a> ·
+  <a href="#dashboard">骑行表盘</a> ·
+  <a href="#amap">高德骑行导航</a> ·
+  <a href="#bms">BMS 支持</a> ·
+  <a href="#source">源码构建</a> ·
+  <a href="#faq">常见问题</a> ·
+  <a href="https://github.com/BanananaKK/YadaFlow/issues">反馈问题</a> ·
+  <a href="#credits">致谢</a> ·
+  <a href="#support">请喝咖啡</a><div align="center">
 
   <a href="https://pan.quark.cn/s/af74b12557d2">
     <img src="https://img.shields.io/badge/国内高速下载-夸克网盘-FF6B00?style=for-the-badge" alt="夸克网盘下载">
@@ -41,39 +73,7 @@
 > [!NOTE]
 > - iOS 用户请下载 `.ipa` 文件，签名后侧载安装。
 > - Android 用户请下载 `.apk` 文件，直接安装。
-> - 百度网盘提取码为 `1J58`。<p align="center">
-  <img src="docs/images/yadaflow-app-icon.png" width="112" height="112" alt="YadaFlow App 图标">
-</p>
-
-<h1 align="center">YadaFlow</h1>
-
-<p align="center"><strong>仪表投屏与自定义骑行表盘 · iOS / Android</strong></p>
-
-<p align="center">
-  <a href="https://github.com/BanananaKK/YadaFlow/stargazers"><img alt="GitHub Stars" src="https://img.shields.io/github/stars/BanananaKK/YadaFlow?style=flat-square&amp;logo=github&amp;label=Stars&amp;color=F5A623"></a>
-  <a href="https://github.com/BanananaKK/YadaFlow/releases/tag/YadaFlow_iOS_1.0.2"><img alt="iOS 16.0+" src="https://img.shields.io/badge/iOS-16.0%2B-147CE5?style=flat-square&amp;logo=apple"></a>
-  <a href="https://github.com/BanananaKK/YadaFlow/releases/tag/YadaFlow_Android_1.0.3"><img alt="Android 8.0+" src="https://img.shields.io/badge/Android-8.0%2B-159A65?style=flat-square&amp;logo=android&amp;logoColor=white"></a>
-  <a href="#bms"><img alt="蓝牙 BMS 只读" src="https://img.shields.io/badge/BMS-Read%20Only-0891B2?style=flat-square&amp;logo=bluetooth&amp;logoColor=white"></a>
-  <a href="#credits"><img alt="AGPL-3.0-only" src="https://img.shields.io/badge/License-AGPL--3.0--only-6955C6?style=flat-square"></a>
-</p>
-
-<p align="center">
-  <a href="https://github.com/BanananaKK/YadaFlow/releases"><img alt="GitHub Releases · 官方下载" src="https://img.shields.io/badge/GitHub%20Releases-%E5%AE%98%E6%96%B9%E4%B8%8B%E8%BD%BD-268BD2?style=for-the-badge&amp;logo=github&amp;logoColor=white"></a>
-  <a href="https://github.com/BanananaKK/YadaFlow/releases/download/YadaFlow_iOS_1.0.2/YadaFlow-iOS-1.0.2.ipa"><img alt="下载 iOS 1.0.2 IPA" src="https://img.shields.io/badge/iOS%201.0.2-%E4%B8%8B%E8%BD%BD%20IPA-147CE5?style=for-the-badge&amp;logo=apple&amp;logoColor=white"></a>
-  <a href="https://github.com/BanananaKK/YadaFlow/releases/download/YadaFlow_Android_1.0.3/YadaFlow-Android-1.0.3.apk"><img alt="下载 Android 1.0.3 APK" src="https://img.shields.io/badge/Android%201.0.3-%E4%B8%8B%E8%BD%BD%20APK-159A65?style=for-the-badge&amp;logo=android&amp;logoColor=white"></a>
-</p>
-
-<p align="center">
-  <a href="#start">快速上手</a> ·
-  <a href="#displays">仪表适配</a> ·
-  <a href="#dashboard">骑行表盘</a> ·
-  <a href="#amap">高德骑行导航</a> ·
-  <a href="#bms">BMS 支持</a> ·
-  <a href="#source">源码构建</a> ·
-  <a href="#faq">常见问题</a> ·
-  <a href="https://github.com/BanananaKK/YadaFlow/issues">反馈问题</a> ·
-  <a href="#credits">致谢</a> ·
-  <a href="#support">请喝咖啡</a>
+> - 百度网盘提取码为 `1J58`。
 </p>
 
 <a id="start"></a>
