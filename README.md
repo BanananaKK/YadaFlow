@@ -7,6 +7,14 @@
 <p align="center"><strong>仪表投屏与自定义骑行表盘 · iOS / Android</strong></p>
 
 <p align="center">
+  <a href="https://github.com/BanananaKK/YadaFlow/stargazers"><img alt="GitHub Stars" src="https://img.shields.io/github/stars/BanananaKK/YadaFlow?style=flat-square&amp;logo=github&amp;label=Stars&amp;color=F5A623"></a>
+  <a href="https://github.com/BanananaKK/YadaFlow/releases/tag/YadaFlow_iOS_1.0.3"><img alt="iOS 16.0+" src="https://img.shields.io/badge/iOS-16.0%2B-147CE5?style=flat-square&amp;logo=apple"></a>
+  <a href="https://github.com/BanananaKK/YadaFlow/releases/tag/YadaFlow_Android_1.0.4"><img alt="Android 8.0+" src="https://img.shields.io/badge/Android-8.0%2B-159A65?style=flat-square&amp;logo=android&amp;logoColor=white"></a>
+  <a href="#bms"><img alt="蓝牙 BMS 只读" src="https://img.shields.io/badge/BMS-Read%20Only-0891B2?style=flat-square&amp;logo=bluetooth&amp;logoColor=white"></a>
+  <a href="#credits"><img alt="AGPL-3.0-only" src="https://img.shields.io/badge/License-AGPL--3.0--only-6955C6?style=flat-square"></a>
+</p>
+
+<p align="center">
   <a href="https://pan.quark.cn/s/af74b12557d2"><img src="https://img.shields.io/badge/夸克网盘-下载-FF6B00?style=for-the-badge" alt="夸克网盘下载"></a>
   <a href="https://pan.baidu.com/s/14yMZzeS1cn-NLVWo1uepGw?pwd=1J58"><img src="https://img.shields.io/badge/百度网盘-1J58-2864F0?style=for-the-badge" alt="百度网盘下载，提取码 1J58"></a>
   <a href="https://github.com/BanananaKK/YadaFlow/releases"><img src="https://img.shields.io/badge/GitHub-历史版本-181717?style=for-the-badge&amp;logo=github" alt="GitHub 全部版本"></a>
@@ -27,10 +35,13 @@
   <a href="#start">快速上手</a> ·
   <a href="#displays">仪表适配</a> ·
   <a href="#dashboard">骑行表盘</a> ·
-  <a href="#amap">高德导航</a> ·
-  <a href="#bms">电池 BMS</a> ·
+  <a href="#amap">高德骑行导航</a> ·
+  <a href="#bms">BMS 支持</a> ·
+  <a href="#source">源码构建</a> ·
   <a href="#faq">常见问题</a> ·
-  <a href="https://github.com/BanananaKK/YadaFlow/issues">反馈问题</a>
+  <a href="https://github.com/BanananaKK/YadaFlow/issues">反馈问题</a> ·
+  <a href="#credits">致谢</a> ·
+  <a href="#support">请喝咖啡</a>
 </p>
 
 <a id="start"></a>
