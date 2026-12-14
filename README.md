@@ -7,84 +7,36 @@
 <p align="center"><strong>仪表投屏与自定义骑行表盘 · iOS / Android</strong></p>
 
 <p align="center">
-  <a href="https://github.com/BanananaKK/YadaFlow/stargazers"><img alt="GitHub Stars" src="https://img.shields.io/github/stars/BanananaKK/YadaFlow?style=flat-square&amp;logo=github&amp;label=Stars&amp;color=F5A623"></a>
-  <a href="https://github.com/BanananaKK/YadaFlow/releases/tag/YadaFlow_iOS_1.0.2"><img alt="iOS 16.0+" src="https://img.shields.io/badge/iOS-16.0%2B-147CE5?style=flat-square&amp;logo=apple"></a>
-  <a href="https://github.com/BanananaKK/YadaFlow/releases/tag/YadaFlow_Android_1.0.3"><img alt="Android 8.0+" src="https://img.shields.io/badge/Android-8.0%2B-159A65?style=flat-square&amp;logo=android&amp;logoColor=white"></a>
-  <a href="#bms"><img alt="蓝牙 BMS 只读" src="https://img.shields.io/badge/BMS-Read%20Only-0891B2?style=flat-square&amp;logo=bluetooth&amp;logoColor=white"></a>
-  <a href="#credits"><img alt="AGPL-3.0-only" src="https://img.shields.io/badge/License-AGPL--3.0--only-6955C6?style=flat-square"></a>
+  <a href="https://pan.quark.cn/s/af74b12557d2"><img src="https://img.shields.io/badge/夸克网盘-下载-FF6B00?style=for-the-badge" alt="夸克网盘下载"></a>
+  <a href="https://pan.baidu.com/s/14yMZzeS1cn-NLVWo1uepGw?pwd=1J58"><img src="https://img.shields.io/badge/百度网盘-1J58-2864F0?style=for-the-badge" alt="百度网盘下载，提取码 1J58"></a>
+  <a href="https://github.com/BanananaKK/YadaFlow/releases"><img src="https://img.shields.io/badge/GitHub-历史版本-181717?style=for-the-badge&amp;logo=github" alt="GitHub 全部版本"></a>
 </p>
 
-<p align="center">
-  <a href="https://github.com/BanananaKK/YadaFlow/releases"><img alt="GitHub Releases · 官方下载" src="https://img.shields.io/badge/GitHub%20Releases-%E5%AE%98%E6%96%B9%E4%B8%8B%E8%BD%BD-268BD2?style=for-the-badge&amp;logo=github&amp;logoColor=white"></a>
-  <a href="https://github.com/BanananaKK/YadaFlow/releases/download/YadaFlow_iOS_1.0.2/YadaFlow-iOS-1.0.2.ipa"><img alt="下载 iOS 1.0.2 IPA" src="https://img.shields.io/badge/iOS%201.0.2-%E4%B8%8B%E8%BD%BD%20IPA-147CE5?style=for-the-badge&amp;logo=apple&amp;logoColor=white"></a>
-  <a href="https://github.com/BanananaKK/YadaFlow/releases/download/YadaFlow_Android_1.0.3/YadaFlow-Android-1.0.3.apk"><img alt="下载 Android 1.0.3 APK" src="https://img.shields.io/badge/Android%201.0.3-%E4%B8%8B%E8%BD%BD%20APK-159A65?style=for-the-badge&amp;logo=android&amp;logoColor=white"></a>
-</p>
+<p align="center">百度网盘提取码 <code>1J58</code> · 网盘内按手机系统选择安装包</p>
+
+<!-- downloads:start -->
+
+| 平台 | 最新版本与更新说明 | GitHub 下载 | 系统要求 |
+| --- | --- | --- | --- |
+| iOS | [1.0.3](https://github.com/BanananaKK/YadaFlow/releases/tag/YadaFlow_iOS_1.0.3) | [下载 IPA](https://github.com/BanananaKK/YadaFlow/releases/download/YadaFlow_iOS_1.0.3/YadaFlow-iOS-1.0.3.ipa) | iOS 16.0+ · arm64 |
+| Android | [1.0.4](https://github.com/BanananaKK/YadaFlow/releases/tag/YadaFlow_Android_1.0.4) | [下载 APK](https://github.com/BanananaKK/YadaFlow/releases/download/YadaFlow_Android_1.0.4/YadaFlow-Android-1.0.4.apk) | Android 8.0+ |
+
+<!-- downloads:end -->
 
 <p align="center">
   <a href="#start">快速上手</a> ·
   <a href="#displays">仪表适配</a> ·
   <a href="#dashboard">骑行表盘</a> ·
-  <a href="#amap">高德骑行导航</a> ·
-  <a href="#bms">BMS 支持</a> ·
-  <a href="#source">源码构建</a> ·
+  <a href="#amap">高德导航</a> ·
+  <a href="#bms">电池 BMS</a> ·
   <a href="#faq">常见问题</a> ·
-  <a href="https://github.com/BanananaKK/YadaFlow/issues">反馈问题</a> ·
-  <a href="#credits">致谢</a> ·
-  <a href="#support">请喝咖啡</a><div align="center">
-
-  <a href="https://pan.quark.cn/s/af74b12557d2">
-    <img src="https://img.shields.io/badge/国内高速下载-夸克网盘-FF6B00?style=for-the-badge" alt="夸克网盘下载">
-  </a>
-  &nbsp;
-  <a href="https://pan.baidu.com/s/14yMZzeS1cn-NLVWo1uepGw?pwd=1J58">
-    <img src="https://img.shields.io/badge/国内高速下载-百度网盘-2864F0?style=for-the-badge" alt="百度网盘下载">
-  </a>
-  &nbsp;
-  <a href="https://github.com/BanananaKK/YadaFlow/releases">
-    <img src="https://img.shields.io/badge/GitHub-Releases-181717?style=for-the-badge&logo=github&logoColor=white" alt="GitHub 官方下载">
-  </a>
-
-  <p>
-    <a href="https://pan.quark.cn/s/af74b12557d2"><strong>夸克网盘下载</strong></a>
-    ·
-    <a href="https://pan.baidu.com/s/14yMZzeS1cn-NLVWo1uepGw?pwd=1J58"><strong>百度网盘下载</strong></a>
-    ·
-    <a href="https://github.com/BanananaKK/YadaFlow/releases"><strong>GitHub 官方下载</strong></a>
-  </p>
-
-</div>
-
-> [!TIP]
-> **📥 YadaFlow 安装包下载（iOS IPA / Android APK）**
->
-> 国内用户推荐使用网盘下载，无需科学上网。
->
-> - 🟠 **夸克网盘**：[点击下载](https://pan.quark.cn/s/af74b12557d2)
-> - 🔵 **百度网盘**：[点击下载](https://pan.baidu.com/s/14yMZzeS1cn-NLVWo1uepGw?pwd=1J58)　提取码：`1J58`
-> - ⚫ **GitHub 官方源**：[查看全部版本](https://github.com/BanananaKK/YadaFlow/releases)
-
-## 📦 最新版本
-
-| 平台 | 最新版本 | 下载地址 |
-| :---: | :---: | :---: |
-| 🍎 iOS | 1.0.3 | [夸克网盘](https://pan.quark.cn/s/af74b12557d2) · [百度网盘](https://pan.baidu.com/s/14yMZzeS1cn-NLVWo1uepGw?pwd=1J58) · [GitHub](https://github.com/BanananaKK/YadaFlow/releases/tag/YadaFlow_iOS_1.0.3) |
-| 🤖 Android | 1.0.4 | [夸克网盘](https://pan.quark.cn/s/af74b12557d2) · [百度网盘](https://pan.baidu.com/s/14yMZzeS1cn-NLVWo1uepGw?pwd=1J58) · [GitHub](https://github.com/BanananaKK/YadaFlow/releases/tag/YadaFlow_Android_1.0.4) |
-
-> [!NOTE]
-> - iOS 用户请下载 `.ipa` 文件，签名后侧载安装。
-> - Android 用户请下载 `.apk` 文件，直接安装。
-> - 百度网盘提取码为 `1J58`。
+  <a href="https://github.com/BanananaKK/YadaFlow/issues">反馈问题</a>
 </p>
 
 <a id="start"></a>
 ## 快速上手
 
-在雅迪仪表上打开投屏，用手机连接仪表热点。连接后，你可以把导航和音乐投到仪表上，也可以单独使用骑行表盘。
-
-| 手机 | 安装包与更新说明 | 系统要求 |
-| --- | --- | --- |
-| iPhone | [iOS 1.0.2 · IPA](https://github.com/BanananaKK/YadaFlow/releases/tag/YadaFlow_iOS_1.0.2) | iOS 16.0 或更高版本，arm64 |
-| Android | [Android 1.0.3 · APK](https://github.com/BanananaKK/YadaFlow/releases/tag/YadaFlow_Android_1.0.3) | Android 8.0 或更高版本 |
+先在雅迪仪表上开启投屏，再按手机系统完成连接。只想看车速和行程时，可以直接使用骑行表盘。
 
 ### iPhone
 
@@ -96,7 +48,7 @@
 
 1. 安装 APK，在首页通过 WLAN 直连选择仪表，或使用手机已连接的仪表 Wi-Fi。
 2. 用「动态测试图」检查画面边缘，按仪表尺寸调整显示区域。
-3. 选择「本机 CarLife」或「M Power 骑行表盘」，点击开始投屏。投屏时选中另一张卡片，点击「立即切换」即可切换画面。
+3. 选择「本机 CarLife」或「骑行表盘」，点击开始投屏。投屏时选中另一张卡片，点击「立即切换」即可切换画面。
 
 <a id="displays"></a>
 ## 仪表适配
@@ -113,7 +65,15 @@ iOS 版曾在雅迪 T35 二代 Y-G（仪表固件 1.43）上验证投屏出画�
 <a id="dashboard"></a>
 ## 骑行表盘
 
-M Power 表盘可独立投屏。iPhone 支持日间和夜间模式，可以查看 GPS 车速、本次里程和骑行时长，使用 CarPlay 时也能切回原会话。Android 可在首页调整表盘风格、音乐权限和高德导航配置。
+iOS 和 Android 都可以独立投送骑行表盘，使用手机 GPS 显示速度。
+
+| 主题 | 主要功能 |
+| --- | --- |
+| M Power | 查看车速、本次里程和骑行时长 |
+| 领航 | 查看导航路线、转向提示和车速，支持 3D 导航 |
+| F1 | 查看赛车风格速度仪表、动态灯效和加速成绩 |
+
+iPhone 使用 Apple 地图底图时，锁屏后会切到 3D 导航。使用 CarPlay 时也可以从骑行表盘切回原会话。
 
 <a id="amap"></a>
 ## 高德骑行导航
@@ -138,17 +98,17 @@ M Power 表盘可独立投屏。iPhone 支持日间和夜间模式，可以查�
 
 | 平台 | 公开版本的支持范围 |
 | --- | --- |
-| iOS 1.0.2 | 支持部分蓝牙 BMS，具体型号以 App 内可选协议为准 |
-| Android 1.0.3 | 蚂蚁、嘉佰达、极空、彦阳保护板，以及蓝宝、陆行、电岭电量计的兼容型号 |
+| iOS | 支持部分蓝牙 BMS，具体型号以 App 内可选协议为准 |
+| Android | 蚂蚁、嘉佰达、极空、彦阳保护板，以及蓝宝、陆行、电岭电量计的兼容型号 |
 
 Android 连接入口为「骑行仪表盘 → 电池 BMS（只读）」。扫描后选择自己的保护板或电量计，收到有效数据后即可在表盘查看读数。
 
 <a id="source"></a>
 ## 源码构建
 
-[iOS 1.0.2 · Build 37 源码](ios/) 提供 Xcode 工程、测试与许可文件。请在 `ios/` 目录下按[构建说明](ios/SOURCE-BUILD.md)操作。源码不含 MFi 配件认证身份和 Apple 签名材料。
+[iOS 公开源码](ios/) 提供 Xcode 工程、测试与许可文件。请在 `ios/` 目录下按[构建说明](ios/SOURCE-BUILD.md)操作。源码不含 MFi 配件认证身份和 Apple 签名材料。
 
-[Android 1.0.3 · Build 11 源码](android/) 包含原生仪表投屏、独立表盘与第三方 BMS 只读功能，不包含雅迪原车蓝牙遥测。构建环境和命令见 [Android 构建说明](android/README.md)。
+[Android 公开源码](android/) 包含原生仪表投屏、独立表盘与第三方 BMS 只读功能，不包含雅迪原车蓝牙遥测。构建环境和命令见 [Android 构建说明](android/README.md)。
 
 <a id="faq"></a>
 ## 常见问题
