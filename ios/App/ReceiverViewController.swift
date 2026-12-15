@@ -695,6 +695,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private let yadeaCardStatus = UILabel()
     private let yadeaAddressField = UITextField()
     private let yadeaSizeControl = UISegmentedControl(items: YadeaInstrumentProfile.settingsOrder.map(\.title))
+    private let yadeaFiveInch480Switch = UISwitch()
     private let yadeaCalibrationSwitch = UISwitch()
     private weak var yadeaOutputSettingsPage: SettingsPageController?
     private let yadeaSizeStatus = StatusLabel()
@@ -1796,9 +1797,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         }
         if outputMode == .yadea {
             let icon = ReceiverConfiguration.iconSizes[max(0, iconSizeControl.selectedSegmentIndex)].widthMM
-            // 直接用仪表的可投宽高请求 CarPlay，5 寸为 800×384。
             let profile = selectedYadeaProfile
-            return DisplayPlan(width: profile.width, height: profile.sourceHeight,
+            return DisplayPlan(width: profile.width, height: yadeaSourceHeight,
                                fps: 30, codec: .h264, iconWidthMM: icon)
         }
         if let cfmoto = cfmotoProfile {
@@ -3031,6 +3031,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         cfmotoAddressField.isEnabled = value
         yadeaAddressField.isEnabled = value
         yadeaSizeControl.isEnabled = value
+        yadeaFiveInch480Switch.isEnabled = value
         yadeaCalibrationSwitch.isEnabled = running && outputMode == .yadea
         // 缩放/偏移滑块在投屏过程中也能拖，立即生效。
         yadeaKeyFields.values.forEach { $0.isEnabled = value }
@@ -3817,6 +3818,8 @@ extension ReceiverViewController {
         yadeaSizeControl.selectedSegmentIndex = YadeaInstrumentProfile.settingsOrder.firstIndex(of: savedProfile) ?? UISegmentedControl.noSegment
         yadeaSizeControl.accessibilityLabel = "仪表型号与尺寸"
         yadeaSizeControl.addTarget(self, action: #selector(yadeaSizeChanged), for: .valueChanged)
+        yadeaFiveInch480Switch.isOn = defaults.bool(forKey: "yadeaFiveInch480")
+        yadeaFiveInch480Switch.addTarget(self, action: #selector(yadeaFiveInch480Changed), for: .valueChanged)
         yadeaCalibrationSwitch.isEnabled = false
         yadeaCalibrationSwitch.addTarget(self, action: #selector(yadeaCalibrationChanged), for: .valueChanged)
         refreshYadeaSizeLabel()
@@ -3890,15 +3893,26 @@ extension ReceiverViewController {
         rideDashboard?.setStyle(style, persist: false, showHUD: false)
     }
 
+    private var yadeaSourceHeight: Int {
+        selectedYadeaProfile.sourceHeight(useFiveInch480: yadeaFiveInch480Switch.isOn)
+    }
+
+    @objc private func yadeaFiveInch480Changed() {
+        UserDefaults.standard.set(yadeaFiveInch480Switch.isOn, forKey: "yadeaFiveInch480")
+        refreshYadeaSizeLabel()
+        refreshVideoOutputSummary()
+    }
+
     private func refreshYadeaSizeLabel() {
         let profile = selectedYadeaProfile
-        yadeaSizeStatus.text = "所选规格：\(profile.width)×\(profile.height) · JPEG"
+        yadeaSizeStatus.text = "CarPlay 请求：\(profile.width)×\(yadeaSourceHeight) · JPEG"
         homeOutputModeControl.setTitle("雅迪 \(profile.title)", forSegmentAt: 0)
     }
 
     @objc private func yadeaSizeChanged() {
         UserDefaults.standard.set(selectedYadeaProfile.rawValue, forKey: YadeaInstrumentProfile.storageKey)
         refreshYadeaSizeLabel()
+        yadeaOutputSettingsPage?.reload()
     }
 
     @objc private func yadeaCalibrationChanged() {
@@ -5272,10 +5286,17 @@ extension ReceiverViewController {
                 }
                 statusRows.append(.guide(CWL("自动连接怎么用"), icon: ("arrow.triangle.2.circlepath", .systemBlue),
                     CWL("开启后，打开 App 就会按上次的输出方式自动启动。仪表断电或切换 Wi-Fi 后，App 会尝试回连。要在连上仪表热点后自动打开 YadaFlow，请在「快捷指令 → 自动化 → Wi-Fi」选择仪表热点，添加「URL」，填入 yadaflow://start，再添加「打开 URL」。")))
+                var sizeRows: [SettingsRow] = [.view(yadeaSizeControl)]
+                if selectedYadeaProfile == .fiveInch {
+                    sizeRows.append(.control(CWL("CarPlay 全屏 800×480"), icon: ("rectangle.expand.vertical", .systemBlue), yadeaFiveInch480Switch))
+                }
+                let sizeHint = selectedYadeaProfile == .fiveInch
+                    ? CWL("默认 800×384。若仪表协商为 800×480，停止投屏后开启全屏，缩放设为 100%。")
+                    : CWL("4.3 寸 480×272 · 6 寸 960×384 · 7 寸星舰 1024×448。以上为测试档，连接后优先使用仪表回报尺寸。")
                 return [
-                    SettingsSection("仪表型号与尺寸", footer: "4.3 寸 480×272 · 5 寸 800×384 · 6 寸 960×384 · 7 寸星舰 1024×448。4.3、6、7 寸为测试档，连接后优先使用仪表回报尺寸。", [.view(yadeaSizeControl)]),
+                    SettingsSection("仪表型号与尺寸", footer: sizeHint, sizeRows),
                     SettingsSection(CWL("雅迪仪表"), footer: CWL("让 iPhone 加入仪表 Wi-Fi，在仪表上打开投屏后启动 CarPlay。留空 IP 时自动取同网段网关 .1；仪表只认自己的地址时请手动填写。"), statusRows),
-                    SettingsSection(CWL("铺满全屏"), footer: CWL("100% 是刚好铺满整块面板（等比填充后居中裁掉溢出）。画面被裁掉重要内容就调小，想更满就调大；上下位置用于把裁切偏上或偏下。拖动即时生效。"), yadeaFramingRows),
+                    SettingsSection(CWL("铺满全屏"), footer: CWL("上下有留白或裁切时，可拖动「上下位置」移动画面。画面高度刚好填满时无法上下移动。"), yadeaFramingRows),
                 ]
             case .ninebot, .ninebotSeven, .ninebot43:
                 let fiveInch = outputMode == .ninebot
