@@ -34,7 +34,7 @@
 <p align="center">
   <a href="#start">快速上手</a> ·
   <a href="#displays">仪表适配</a> ·
-  <a href="#dashboard">骑行表盘</a> ·
+  <a href="#dashboard">骑行表盘预览</a> ·
   <a href="#amap">高德骑行导航</a> ·
   <a href="#bms">BMS 支持</a> ·
   <a href="#source">源码构建</a> ·
@@ -74,15 +74,104 @@
 iOS 版曾在雅迪 T35 二代 Y-G（仪表固件 1.43）上验证投屏出画。不同车型和固件的可投区域可能不同，建议首次连接时先检查四角是否完整。
 
 <a id="dashboard"></a>
-## 骑行表盘
+## 骑行表盘预览
 
 iOS 和 Android 都可以独立投送骑行表盘，使用手机 GPS 显示速度。
 
-| 主题 | 主要功能 |
-| --- | --- |
-| M Power | 查看车速、本次里程和骑行时长 |
-| 领航 | 查看导航路线、转向提示和车速，支持 3D 导航 |
-| F1 | 查看赛车风格速度仪表、动态灯效和加速成绩 |
+以下为 iOS 版内置预览图，默认展示 5 寸布局。点击图片可查看大图。
+
+### M Power
+
+查看车速、本次里程和骑行时长。
+
+| 日间 | 夜间 |
+| :---: | :---: |
+| ![M Power 5 寸日间预览](ios/App/HomeDashboards/mp5day.webp) | ![M Power 5 寸夜间预览](ios/App/HomeDashboards/mp5night.webp) |
+
+<details>
+<summary>查看 M Power 的 4.3 寸、6 寸和 7 寸预览</summary>
+
+**4.3 寸**
+
+| 日间 | 夜间 |
+| :---: | :---: |
+| ![M Power 4.3 寸日间预览](ios/App/HomeDashboards/mp43day.webp) | ![M Power 4.3 寸夜间预览](ios/App/HomeDashboards/mp43night.webp) |
+
+**6 寸**
+
+| 日间 | 夜间 |
+| :---: | :---: |
+| ![M Power 6 寸日间预览](ios/App/HomeDashboards/mp6day.webp) | ![M Power 6 寸夜间预览](ios/App/HomeDashboards/mp6night.webp) |
+
+**7 寸**
+
+| 日间 | 夜间 |
+| :---: | :---: |
+| ![M Power 7 寸日间预览](ios/App/HomeDashboards/mp7day.webp) | ![M Power 7 寸夜间预览](ios/App/HomeDashboards/mp7night.webp) |
+
+</details>
+
+### 领航
+
+骑行时同屏查看车速、导航路线和转向提示，支持 3D 导航。
+
+| 日间 | 夜间 |
+| :---: | :---: |
+| ![领航 5 寸日间预览](ios/App/HomeDashboards/nav5day.webp) | ![领航 5 寸夜间预览](ios/App/HomeDashboards/nav5night.webp) |
+
+<details>
+<summary>查看 领航 的 4.3 寸、6 寸和 7 寸预览</summary>
+
+**4.3 寸**
+
+| 日间 | 夜间 |
+| :---: | :---: |
+| ![领航 4.3 寸日间预览](ios/App/HomeDashboards/nav43day.webp) | ![领航 4.3 寸夜间预览](ios/App/HomeDashboards/nav43night.webp) |
+
+**6 寸**
+
+| 日间 | 夜间 |
+| :---: | :---: |
+| ![领航 6 寸日间预览](ios/App/HomeDashboards/nav6day.webp) | ![领航 6 寸夜间预览](ios/App/HomeDashboards/nav6night.webp) |
+
+**7 寸**
+
+| 日间 | 夜间 |
+| :---: | :---: |
+| ![领航 7 寸日间预览](ios/App/HomeDashboards/nav7day.webp) | ![领航 7 寸夜间预览](ios/App/HomeDashboards/nav7night.webp) |
+
+</details>
+
+### F1
+
+赛车风格仪表，支持动态灯效和加速成绩记录。
+
+| 日间 | 夜间 |
+| :---: | :---: |
+| ![F1 5 寸日间预览](ios/App/HomeDashboards/f15day.webp) | ![F1 5 寸夜间预览](ios/App/HomeDashboards/f15night.webp) |
+
+<details>
+<summary>查看 F1 的 4.3 寸、6 寸和 7 寸预览</summary>
+
+**4.3 寸**
+
+| 日间 | 夜间 |
+| :---: | :---: |
+| ![F1 4.3 寸日间预览](ios/App/HomeDashboards/f143day.webp) | ![F1 4.3 寸夜间预览](ios/App/HomeDashboards/f143night.webp) |
+
+**6 寸**
+
+| 日间 | 夜间 |
+| :---: | :---: |
+| ![F1 6 寸日间预览](ios/App/HomeDashboards/f16day.webp) | ![F1 6 寸夜间预览](ios/App/HomeDashboards/f16night.webp) |
+
+**7 寸**
+
+| 日间 | 夜间 |
+| :---: | :---: |
+| ![F1 7 寸日间预览](ios/App/HomeDashboards/f17day.webp) | ![F1 7 寸夜间预览](ios/App/HomeDashboards/f17night.webp) |
+
+</details>
 
 iPhone 使用 Apple 地图底图时，锁屏后会切到 3D 导航。使用 CarPlay 时也可以从骑行表盘切回原会话。
 
