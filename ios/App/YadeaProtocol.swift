@@ -41,7 +41,11 @@ enum YadeaInstrumentProfile: Int, CaseIterable {
         }
     }
 
-    var sourceHeight: Int { height }
+    // CarPlay 在仪表协商前启动。仅改变请求的画布，不覆盖仪表实际回报的尺寸。
+    func sourceHeight(useFiveInch480: Bool = false) -> Int {
+        self == .fiveInch && useFiveInch480 ? 480 : height
+    }
+
     var isWide: Bool { self == .sixInch || self == .sevenInch }
     var scale: CGFloat { CGFloat(height) / Self.visibleHeight }
     var logicalWidth: CGFloat { isWide ? CGFloat(width) / scale : 800 }
@@ -56,6 +60,26 @@ enum YadeaInstrumentProfile: Int, CaseIterable {
     static func negotiated(width: Int, height: Int) -> Self? {
         if width == 800, height == 480 { return .fiveInch }
         return allCases.first { $0.width == width && $0.height == height }
+    }
+}
+
+struct YadeaFraming: Equatable {
+    var scalePercent: Int = 100
+    /// -100 上移到边界，0 居中，100 下移到边界。
+    var verticalPercent: Int = 0
+
+    static let scaleRange = 60...150
+    static let verticalRange = -100...100
+
+    /// 使用 Core Image 坐标（原点在左下）。缩小时移动留白内的画面，放大时移动裁切范围。
+    func transform(source: CGRect, viewport: CGRect, fitInside: Bool) -> CGAffineTransform {
+        let sx = viewport.width / source.width, sy = viewport.height / source.height
+        let scale = (fitInside ? min(sx, sy) : max(sx, sy)) * CGFloat(scalePercent) / 100
+        let travel = abs(viewport.height - source.height * scale) / 2
+        let offsetY = -travel * CGFloat(verticalPercent) / 100
+        return CGAffineTransform(a: scale, b: 0, c: 0, d: scale,
+                                 tx: viewport.midX - source.midX * scale,
+                                 ty: viewport.midY - source.midY * scale + offsetY)
     }
 }
 
