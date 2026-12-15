@@ -66,6 +66,7 @@ final class NativeReceiver {
     private let zeeho62 = Zeeho62Legacy.ZeehoOutput()
     var onZeehoState: ((String) -> Void)?
     private let ninebot = NinebotOutput()
+    private let declaredOutput = DeclaredJPEGOutput()
     var onNinebotState: ((String) -> Void)?
     private let cfmoto5 = CfmotoOutput(name: "cfmoto5")
     private let cfmoto62 = CfmotoOutput(name: "cfmoto62")
@@ -84,6 +85,7 @@ final class NativeReceiver {
     var onYadeaDashboardToggleSwitcher: (() -> Void)?
     private let tailing = TailingOutput()
     var onTailingState: ((String) -> Void)?
+    var onDeclaredOutputState: ((String) -> Void)?
     private lazy var carLink = CarLinkRelay(queue: queue)
     var onCarLifeState: ((String) -> Void)?
     var onCarLinkState: ((String) -> Void)?
@@ -107,7 +109,10 @@ final class NativeReceiver {
     /// BMS updates are serialized with output startup; CoreGraphics images are
     /// immutable and reused by the instrument encoder until the next update.
     func setBMSOverlay(_ image: CGImage?, configuration: ANTBMSCardConfiguration) {
-        queue.async { [weak self] in self?.ninebot.setBMSOverlay(image, configuration: configuration) }
+        queue.async { [weak self] in
+            self?.ninebot.setBMSOverlay(image, configuration: configuration)
+            self?.declaredOutput.setBMSOverlay(image, configuration: configuration)
+        }
     }
 
     func start(configuration: ReceiverConfiguration, identity: AccessoryIdentity, advertise: Bool = true,
@@ -200,6 +205,12 @@ final class NativeReceiver {
                     onState: { [weak self] in self?.onNinebotState?($0) },
                     onLog: { [weak self] in self?.log($0) },
                     requestKeyframe: { [weak self] in self?.requestKeyFrame(reason: CWL("九号解码恢复")) })
+            }
+            if let preset = configuration.declaredProtocolOutput {
+                self.declaredOutput.start(local: configuration.address, preset: preset, state: { [weak self] message in
+                    self?.log(message)
+                    self?.onDeclaredOutputState?(message)
+                }, keyframe: { [weak self] in self?.requestKeyFrame(reason: CWL("自定义仪表协议")) })
             }
             if let target = configuration.tailingAddress {
                 self.tailing.onLog = { [weak self] in self?.log($0) }
@@ -454,10 +465,10 @@ final class NativeReceiver {
         }
     }
 
-    func displayYadeaDashboard(_ image: CGImage?) {
+    func displayYadeaDashboard(_ image: CGImage?, nativeLayout: Bool = false, validUntil: Date? = nil) {
         queue.async { [weak self] in
             self?.yadeaDashboardActive = image != nil
-            self?.yadea.displayDashboardFrame(image)
+            self?.yadea.displayDashboardFrame(image, nativeLayout: nativeLayout, validUntil: validUntil)
         }
     }
 
@@ -576,6 +587,7 @@ final class NativeReceiver {
         zeeho.stop()
         zeeho62.stop()
         ninebot.stop()
+        declaredOutput.stop()
         cfmoto5.stop()
         cfmoto62.stop()
         yadea.stop()
@@ -678,6 +690,7 @@ final class NativeReceiver {
                         else { self.zeeho.append(data, codec: codec, keyframe: keyframe) }
                     }
                     if configuration.ninebotAddress != nil { self.ninebot.append(data, codec: codec, keyframe: keyframe) }
+                    if configuration.declaredProtocolOutput != nil { self.declaredOutput.append(data, codec: codec, keyframe: keyframe) }
                     if let cfmoto = configuration.cfmotoProfile {
                         let output = cfmoto == .sixInch ? self.cfmoto62 : self.cfmoto5
                         output.append(data, codec: codec, keyframe: keyframe)

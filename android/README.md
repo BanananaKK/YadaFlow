@@ -1,8 +1,6 @@
-# YadaFlow Android 1.0.3
+# YadaFlow Android 1.0.4
 
-本目录是从本地工程整理的 1.0.3（versionCode 11）源码快照，保留 CarLife、M Power 骑行表盘和第三方蓝牙 BMS 读取。未包含后续开发的雅迪原车遥测功能。
-
-该快照已通过 68 项单元测试。重新编译后，MainActivity 和 YadaDrawersKt 的字节码与发布包有差异，未验证实车表现。
+本目录对应 Android 1.0.4（versionCode 17），包含 CarLife、M Power、领航、F1 骑行表盘及第三方蓝牙 BMS 读取功能。
 
 ## 本地构建
 

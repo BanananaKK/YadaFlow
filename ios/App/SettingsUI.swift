@@ -92,6 +92,12 @@ private final class YadeaDisplayAreaDiagram: UIView {
 /// A pull-down choice with the subset of the UISegmentedControl API the app uses, so a setting can
 /// switch from segments to a menu without touching the code that reads it.
 final class ChoiceMenu: UIControl {
+    struct Group {
+        let title: String
+        let indices: [Int]
+    }
+
+    var leadingGroups: [Group] = [] { didSet { refresh() } }
     private var items: [String]
     private var disabledItems = Set<Int>()
     private let button = UIButton(type: .system)
@@ -120,6 +126,11 @@ final class ChoiceMenu: UIControl {
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    func replaceItems(_ titles: [String]) {
+        items = titles
+        refresh()
+    }
+
     func setTitle(_ title: String?, forSegmentAt index: Int) {
         guard items.indices.contains(index) else { return }
         items[index] = title ?? ""; refresh()
@@ -143,14 +154,28 @@ final class ChoiceMenu: UIControl {
 
     private func refresh() {
         button.configuration?.title = selectedTitle
-        button.menu = UIMenu(children: items.enumerated().map { index, title in
-            UIAction(title: title, attributes: disabledItems.contains(index) ? .disabled : [],
+        func action(_ index: Int) -> UIAction {
+            UIAction(title: items[index], attributes: disabledItems.contains(index) ? .disabled : [],
                      state: index == selectedSegmentIndex ? .on : .off) { [weak self] _ in
                 guard let self, self.selectedSegmentIndex != index else { return }
                 self.selectedSegmentIndex = index
                 self.sendActions(for: .valueChanged)
             }
-        })
+        }
+        let grouped = Set(leadingGroups.flatMap(\.indices))
+        var children: [UIMenuElement] = items.indices.filter { !grouped.contains($0) }.map(action)
+        let leading: [UIMenuElement] = leadingGroups.flatMap { group -> [UIMenuElement] in
+            let indices = group.indices.filter { items.indices.contains($0) }
+            guard !indices.isEmpty else { return [] }
+            if group.title.isEmpty { return indices.map(action) }
+            return [UIMenu(title: group.title,
+                           image: indices.contains(selectedSegmentIndex) ? UIImage(systemName: "checkmark") : nil,
+                           children: indices.map(action))]
+        }
+        if !leading.isEmpty {
+            children.insert(UIMenu(title: "", options: .displayInline, children: leading), at: 0)
+        }
+        button.menu = UIMenu(children: children)
         invalidateIntrinsicContentSize()
         // As a table accessory view the frame is not managed by Auto Layout.
         if let superview { frame.size = intrinsicContentSize; superview.setNeedsLayout() }
@@ -434,9 +459,9 @@ final class SettingsPageController: UITableViewController {
 
     override func tableView(_ tableView: UITableView, trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath) -> UISwipeActionsConfiguration? {
         guard let delete = sections[indexPath.section].rows[indexPath.row].onDelete else { return nil }
+        let title = sections[indexPath.section].rows[indexPath.row].title
         let configuration = UISwipeActionsConfiguration(actions: [UIContextualAction(style: .destructive, title: CWL("删除")) { [weak self] _, _, done in
             guard let self else { done(false); return }
-            let title = self.sections[indexPath.section].rows[indexPath.row].title
             let confirmation = UIAlertController(title: CWL("删除“{1}”？", [String(describing: title)]), message: CWL("删除后无法撤销。"), preferredStyle: .alert)
             confirmation.addAction(UIAlertAction(title: CWL("取消"), style: .cancel) { _ in done(false) })
             confirmation.addAction(UIAlertAction(title: CWL("删除"), style: .destructive) { _ in

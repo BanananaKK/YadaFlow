@@ -13,8 +13,8 @@ internal enum class InstrumentModel(
 ) {
     YADEA_43("4.3 寸·测试", StreamProfile.yadea43()),
     YADEA("5 寸", StreamProfile.yadea5()),
-    // Initial estimate from the photo of the six-inch dashboard's original status bars.
-    YADEA_6("6 寸·测试", StreamProfile.yadea6(), OutputDisplayArea(top = 40, bottom = 56)),
+    // Aligned with iOS sixInch navDefaultArea (936x368 logical viewport, matching RideThemeViewport).
+    YADEA_6("6 寸·测试", StreamProfile.yadea6(), OutputDisplayArea(left = 12, right = 12, top = 8, bottom = 8)),
     YADEA_7("7 寸·测试", StreamProfile.yadea7());
 
     fun carLifeCanvas(area: OutputDisplayArea): Pair<Int, Int> {

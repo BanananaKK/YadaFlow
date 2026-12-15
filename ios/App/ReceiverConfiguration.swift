@@ -46,6 +46,7 @@ struct ReceiverConfiguration {
     var yadeaScalePercent = 100
     /// 铺满全屏的上下偏移：-100 贴顶、0 居中、100 贴底。
     var yadeaVerticalPercent = 0
+    var declaredProtocolOutput: VehiclePreset?
     var ninebotAddress: String?
     var ninebotMode: NinebotOutput.Mode = .fiveInch
     var tailingAddress: String?
@@ -179,6 +180,9 @@ struct ReceiverConfiguration {
                   !cfmotoAddress.hasSuffix(".0"), !cfmotoAddress.hasSuffix(".255") else {
                 throw ConfigurationError("请输入春风仪表真实的 IPv4 地址（不能用网段地址 .0 或广播地址 .255），留空则自动取网关 .1。")
             }
+        }
+        if declaredProtocolOutput?.address == address {
+            throw ConfigurationError(CWL("仪表地址不能与本机地址相同。"))
         }
         if let ninebotAddress {
             var target = in_addr()

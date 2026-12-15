@@ -141,6 +141,7 @@ internal class RideRoute(steps: List<RideRouteStep>, private val durationSeconds
             direction, meters, turn.road.ifBlank { destination }, passed, ahead, remaining.roundToInt(),
             durationSeconds?.let { kotlin.math.ceil(it * remaining / length / 60).toInt() },
             next?.let { RideFollowingTurn(it.direction, (it.at - turn.at).roundToInt()) },
+            totalMeters = length.roundToInt(),
         )
     }
 }
@@ -223,14 +224,12 @@ internal class AmapRideNavigation(context: Context, private val scope: Coroutine
     private var key = runCatching { keyFile.readFully().toString(Charsets.UTF_8) }.getOrDefault("")
     private val mutable = MutableStateFlow(RideNavigationState(hasKey = key.isNotBlank()))
     val state = mutable.asStateFlow()
-    @Volatile var cue: RideNavigationCue? = null
-        private set
-    private var lastFix: Location? = null
+    private val tracker = RideRouteTracker()
+    private var lastFix: RideRouteFix? = null
     private var request: Job? = null
-    private var route: RideRoute? = null
-    private var progress = 0.0
-    private var offRouteCount = 0
-    private var lastReplan = -15_000L
+
+    fun display(now: Long, gpsCurrent: Boolean): RideGuideFrame =
+        tracker.display(now, gpsCurrent) { RideMediaAccessService.hint() }
 
     fun setKey(value: String) {
         val candidate = value.trim()
@@ -279,53 +278,52 @@ internal class AmapRideNavigation(context: Context, private val scope: Coroutine
     fun stop() {
         request?.cancel()
         request = null
-        cue = null
-        route = null
-        progress = 0.0
-        offRouteCount = 0
+        tracker.stop()
         mutable.value = RideNavigationState(hasKey = key.isNotBlank())
     }
 
     fun onFix(fix: Location) {
-        lastFix = fix
-        if (mutable.value.busy) return
-        val current = route ?: return
+        val now = SystemClock.elapsedRealtime()
+        val at = fix.elapsedRealtimeNanos / 1_000_000
+        if (at <= (lastFix?.at ?: -1L) || !rideDataFresh(at, now) ||
+            !fix.hasAccuracy() || fix.accuracy !in 0f..35f ||
+            fix.longitude !in -180.0..180.0 || fix.latitude !in -90.0..90.0) return
+        val position = RideRouteFix(RideCoordinate.fromGps(fix.longitude, fix.latitude), at)
+        lastFix = position
         val place = mutable.value.destination ?: return
-        val coordinate = RideCoordinate.fromGps(fix.longitude, fix.latitude)
-        val match = current.nearest(coordinate, progress)
-        if (match != null && match.second <= 55) {
-            offRouteCount = 0
-            progress = maxOf(progress, match.first)
-            cue = current.cue(progress, place.name)
-            if (current.length - progress <= 8 && match.second <= 15) {
-                route = null
-                mutable.update { it.copy(status = "已到达目的地") }
-            }
-        } else if (++offRouteCount >= 3 && request?.isActive != true) {
-            val now = SystemClock.elapsedRealtime()
-            if (now - lastReplan >= 15_000L) {
-                lastReplan = now
-                cue = null
-                plan(place, coordinate, true)
+        if (mutable.value.busy || tracker.mode == RideGuideMode.ARRIVED) return
+        val before = tracker.mode
+        if (tracker.update(position, now)) {
+            plan(place, position.point, true)
+        } else if (before != tracker.mode) {
+            when (tracker.mode) {
+                RideGuideMode.ARRIVED -> mutable.update { it.copy(status = "已到达目的地") }
+                RideGuideMode.ROUTE -> mutable.update { it.copy(status = "") }
+                RideGuideMode.MATCHING -> mutable.update { it.copy(status = "正在确认当前位置…") }
+                RideGuideMode.OFF_ROUTE -> mutable.update { it.copy(status = "已偏航，等待重新规划") }
+                else -> Unit
             }
         }
     }
 
     private fun origin(): RideCoordinate? {
         val now = SystemClock.elapsedRealtime()
-        val fix = lastFix?.takeIf { now - it.elapsedRealtimeNanos / 1_000_000 in 0L..8_000L }
-        if (fix == null) mutable.update { it.copy(status = "等待 GPS 定位，请到开阔处再试") }
-        return fix?.let { RideCoordinate.fromGps(it.longitude, it.latitude) }
+        val fix = lastFix?.takeIf { rideDataFresh(it.at, now) }
+        if (fix == null) mutable.update { it.copy(status = "等待 GPS 定位，请检查精确位置权限和系统定位开关") }
+        return fix?.point
     }
 
     private fun plan(place: RidePlace, origin: RideCoordinate, reroute: Boolean) {
         execute(if (reroute) "偏离路线，正在重新规划…" else "正在规划电动车路线…") {
             val current = AmapRideApi(key).route(origin, place)
-            route = current
-            progress = 0.0
-            offRouteCount = 0
-            cue = current.cue(0.0, place.name)
-            mutable.update { it.copy(places = emptyList(), destination = place, status = "") }
+            tracker.start(current, place.name, lastFix, SystemClock.elapsedRealtime())
+            val hint = when (tracker.mode) {
+                RideGuideMode.GPS -> "等待 GPS 恢复定位"
+                RideGuideMode.ARRIVED -> "已到达目的地"
+                RideGuideMode.MATCHING -> "正在确认当前位置…"
+                else -> ""
+            }
+            mutable.update { it.copy(places = emptyList(), destination = place, status = hint) }
         }
     }
 
@@ -339,6 +337,7 @@ internal class AmapRideNavigation(context: Context, private val scope: Coroutine
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
+                tracker.replanFailed()
                 val message = if (failure is AmapFailure) failure.message.orEmpty() else "无法获取高德数据，请检查网络后重试"
                 mutable.update { it.copy(busy = false, status = message) }
             }

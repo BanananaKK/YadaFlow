@@ -45,7 +45,8 @@ privacy_group = add('privacy-localizations', f'isa = PBXVariantGroup; children =
 refs.append(privacy_group)
 resource_builds.append(add('privacy-build', f'isa = PBXBuildFile; fileRef = {privacy_group};'))
 for license_path in ['App/KCP-LICENSE.txt', 'App/ANTBMS-LICENSE.txt', 'App/YANYANG-BMS-LICENSE.txt',
-                     'App/DL-BMS-LICENSE.txt', 'Sources/CTDSCarKitCrypto/Vendor/micro-ecc/LICENSE.txt']:
+                     'App/DL-BMS-LICENSE.txt', 'App/Saira-OFL.txt', 'App/Orbitron-OFL.txt',
+                     'Sources/CTDSCarKitCrypto/Vendor/micro-ecc/LICENSE.txt']:
     license_ref = add('ref:'+license_path, f'isa = PBXFileReference; lastKnownFileType = text; path = {q(license_path)}; sourceTree = "<group>";')
     refs.append(license_ref)
     resource_builds.append(add('build:'+license_path, f'isa = PBXBuildFile; fileRef = {license_ref};'))

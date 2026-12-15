@@ -136,6 +136,7 @@ class MainActivity : ComponentActivity() {
     private var resumed by mutableStateOf(false)
     private var hasNotificationAccess by mutableStateOf(false)
     private var hasNetworkPermission by mutableStateOf(false)
+    private var ridePrecise by mutableStateOf(false)
     private var availableCarLifeHosts by mutableStateOf(emptyList<LocalCarLifeHost>())
     private var preferredCarLifeHost by mutableStateOf<LocalCarLifeHost?>(null)
     private val selectedCarLifeHost get() = LocalCarLifeHost.resolve(preferredCarLifeHost, availableCarLifeHosts)
@@ -163,6 +164,7 @@ class MainActivity : ComponentActivity() {
         projection?.startRideDashboard()
     }
     private val previewLocationPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        ridePrecise = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
         projection?.refreshRideLocation()
     }
 
@@ -184,6 +186,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         availableCarLifeHosts = LocalCarLifeHost.installed(this)
         hasNotificationAccess = RideNowPlaying.hasAccess(this)
+        ridePrecise = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
         hasNetworkPermission = checkSelfPermission(directPermission()) == PackageManager.PERMISSION_GRANTED
         resumed = true
         projection?.onAppResumed()
@@ -204,6 +207,7 @@ class MainActivity : ComponentActivity() {
     private fun Interface() {
         var page by rememberSaveable { mutableStateOf(Page.HOME) }
         var outputParent by rememberSaveable { mutableStateOf(Page.HOME) }
+        var diagnosticsParent by rememberSaveable { mutableStateOf(Page.HOME) }
         LaunchedEffect(page) {
             if (page == Page.COFFEE || page == Page.THANKS || page == Page.SUPPORT_INFO) page = Page.ABOUT
         }
@@ -230,12 +234,11 @@ class MainActivity : ComponentActivity() {
             getSharedPreferences("projection", MODE_PRIVATE).edit()
                 .putString("selected_cast_mode", mode.name).apply()
         }
-        var showQuickSteps by remember { mutableStateOf(false) }
+
         var showConnectionSheet by remember { mutableStateOf(false) }
         var showAmapKeySheet by remember { mutableStateOf(false) }
         var showMusicPermissionSheet by remember { mutableStateOf(false) }
         var editingAreaFromSettings by remember { mutableStateOf(false) }
-        var connectPulseTick by remember { mutableStateOf(0) }
         var stage4HintDismissed by remember { mutableStateOf(false) }
         var checking by remember { mutableStateOf(false) }
         var result by remember { mutableStateOf<UpdateResult?>(null) }
@@ -307,7 +310,8 @@ class MainActivity : ComponentActivity() {
         }
         fun back() {
             page = when (page) {
-                Page.ABOUT, Page.DIAGNOSTICS, Page.COFFEE, Page.THANKS, Page.SUPPORT_INFO -> Page.SETTINGS
+                Page.ABOUT, Page.COFFEE, Page.THANKS, Page.SUPPORT_INFO -> Page.SETTINGS
+                Page.DIAGNOSTICS -> diagnosticsParent
                 Page.HISTORY, Page.TIP -> Page.ABOUT
                 Page.GUIDE -> Page.SETTINGS
                 Page.NAVIGATION -> Page.RIDE
@@ -334,32 +338,32 @@ class MainActivity : ComponentActivity() {
                     Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)
                         .statusBarsPadding().heightIn(min = 44.dp).padding(horizontal = 16.dp)) {
                         val title = when (page) {
-                            Page.HOME -> "YadaFlow 测试版"
+                            Page.HOME -> "YadaFlow"
                             Page.SETTINGS -> "设置"
                             Page.OUTPUT -> "连接与投屏"
                             Page.RIDE -> "骑行仪表盘"
                             Page.GUIDE -> "使用说明"
                             Page.NAVIGATION -> "高德骑行导航"
                             Page.ABOUT, Page.COFFEE, Page.THANKS, Page.SUPPORT_INFO -> "关于"
-                            Page.TIP -> "打赏"
+                            Page.TIP -> "请喝咖啡"
                             Page.HISTORY -> "版本记录"
-                            Page.DIAGNOSTICS -> "连接诊断"
+                            Page.DIAGNOSTICS -> "日志"
                             Page.FULLSCREEN -> "CarLife"
                         }
                         if (page == Page.HOME) {
                             Row(
-                                modifier = Modifier.align(Alignment.CenterStart).padding(start = 2.dp),
+                                modifier = Modifier.align(Alignment.CenterStart).fillMaxWidth().heightIn(min = 50.dp),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Image(
                                     painter = painterResource(R.drawable.yadea_dash_icon),
                                     contentDescription = null,
-                                    modifier = Modifier.size(28.dp).clip(RoundedCornerShape(8.dp)),
+                                    modifier = Modifier.size(32.dp).clip(RoundedCornerShape(9.dp)),
                                 )
-                                Text("YadaFlow", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                                Text("YadaFlow", Modifier.weight(1f), fontSize = 22.sp, lineHeight = 27.sp, fontWeight = FontWeight.Bold)
                                 StatusBadge(
-                                    label = stage.badge,
+                                    label = if (state.destination == OutputDestination.BROWSER && stage == HomeStage.CONNECTED) "浏览器就绪" else stage.badge,
                                     dotColor = when (stage) {
                                         HomeStage.CASTING -> MaterialTheme.colorScheme.primary
                                         HomeStage.CONNECTED -> Green
@@ -378,15 +382,7 @@ class MainActivity : ComponentActivity() {
                                 Modifier.align(Alignment.CenterStart), onClick = ::back)
                         }
                         when (page) {
-                            Page.HOME -> Row(
-                                Modifier.align(Alignment.CenterEnd),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                NavigationButton(Icons.Outlined.Info, "4 步上手", onClick = { showQuickSteps = true })
-                                NavigationButton(Icons.Outlined.Settings, "设置", onClick = { page = Page.SETTINGS })
-                            }
-                            Page.RIDE -> Text("M Power", Modifier.align(Alignment.CenterEnd)
+                            Page.RIDE -> Text(state.rideSettings.theme.label, Modifier.align(Alignment.CenterEnd)
                                 .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.13f), RoundedCornerShape(999.dp))
                                 .padding(horizontal = 10.dp, vertical = 4.dp),
                                 color = MaterialTheme.colorScheme.primary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
@@ -400,9 +396,12 @@ class MainActivity : ComponentActivity() {
                             state = state,
                             stage = stage,
                             selectedMode = selectedMode,
+                            onHome = { page = Page.HOME },
+                            onSettings = { page = Page.SETTINGS },
+                            onLogs = { diagnosticsParent = Page.HOME; page = Page.DIAGNOSTICS },
+                            onScan = { triggerScanDirect(service) },
                             onLockedTap = {
                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                connectPulseTick++
                                 Toast.makeText(
                                     this@MainActivity,
                                     if (state.destination == OutputDestination.BROWSER) "请先连接同一 Wi-Fi 后再启动浏览器投屏"
@@ -421,6 +420,20 @@ class MainActivity : ComponentActivity() {
                                 if (state.carLifeRunning) service.stopCarLife()
                             },
                         )
+                    } else if (page == Page.HOME || page == Page.SETTINGS || page == Page.DIAGNOSTICS) {
+                        Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).navigationBarsPadding()) {
+                            HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                            HomeLinks(
+                                selected = when (page) {
+                                    Page.SETTINGS -> 1
+                                    Page.DIAGNOSTICS -> 2
+                                    else -> 0
+                                },
+                                home = { page = Page.HOME },
+                                settings = { page = Page.SETTINGS },
+                                logs = { diagnosticsParent = Page.HOME; page = Page.DIAGNOSTICS },
+                            )
+                        }
                     }
                 },
             ) { padding ->
@@ -440,7 +453,7 @@ class MainActivity : ComponentActivity() {
                         Column(
                             Modifier.fillMaxSize().verticalScroll(rememberScrollState())
                                 .padding(start = 16.dp, end = 16.dp, top = if (visiblePage == Page.HOME) 4.dp else 10.dp, bottom = 24.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(if (visiblePage == Page.HOME) 10.dp else 14.dp),
                         ) {
                             when (visiblePage) {
                                 Page.HOME -> {
@@ -451,13 +464,11 @@ class MainActivity : ComponentActivity() {
                                         stage = stage,
                                         selectedMode = selectedMode,
                                         onSelectMode = ::selectCastMode,
-                                        connectPulseTick = connectPulseTick,
                                         showStage4Hint = state.destination == OutputDestination.INSTRUMENT &&
                                             state.outputRunning && !stage4HintDismissed,
                                         onDismissStage4Hint = { stage4HintDismissed = true },
                                         amapHasKey = amapState?.hasKey == true,
                                         hasNotificationAccess = hasNotificationAccess,
-                                        onScanDirect = { triggerScanDirect(service) },
                                         onOpenConnectionSheet = { showConnectionSheet = true },
                                         onOpenMusicSheet = { showMusicPermissionSheet = true },
                                         onOpenAmapKeySheet = { showAmapKeySheet = true },
@@ -579,7 +590,7 @@ class MainActivity : ComponentActivity() {
                                         Setting(Icons.AutoMirrored.Outlined.List, Blue, "使用说明") { page = Page.GUIDE }
                                     }
                                     Group("诊断与更新") {
-                                        Setting(Icons.Outlined.Build, Indigo, "连接诊断与日志") { page = Page.DIAGNOSTICS }
+                                        Setting(Icons.Outlined.Build, Indigo, "连接诊断与日志") { diagnosticsParent = Page.SETTINGS; page = Page.DIAGNOSTICS }
                                         Rule()
                                         Setting(Icons.Outlined.Refresh, Blue, "自动检查更新", trailing = {
                                             Switch(automatic, onCheckedChange = {
@@ -616,7 +627,11 @@ class MainActivity : ComponentActivity() {
                                             Rule()
                                             Setting(Icons.Outlined.DateRange, Purple, "版本记录", chevron = false) { page = Page.HISTORY }
                                             Rule()
-                                            Setting(ImageVector.vectorResource(R.drawable.ic_yada_heart), Orange, "打赏") { page = Page.TIP }
+                                            Setting(ImageVector.vectorResource(R.drawable.ic_yada_music), Purple, "作者主页", external = true) {
+                                                open("https://v.douyin.com/Xr4PpN5nPeo/")
+                                            }
+                                            Rule()
+                                            Setting(ImageVector.vectorResource(R.drawable.ic_yada_heart), Orange, "请喝咖啡") { page = Page.TIP }
                                         }
                                         TextButton(onClick = {
                                             val text = listOf("CarWithin-NOTICE.txt", "CarNine-NOTICE.txt", "ANTBMS-LICENSE.txt", "DL-BMS-LICENSE.txt", "BouncyCastle-LICENSE.txt").joinToString("\n\n") { file ->
@@ -648,9 +663,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        if (showQuickSteps) {
-            QuickStepsDialog(onDismiss = { showQuickSteps = false })
-        }
+
         if (showConnectionSheet && service != null) {
             ConnectionMethodSheet(
                 state = state,
@@ -784,6 +797,10 @@ class MainActivity : ComponentActivity() {
         state: ProjectionState,
         stage: HomeStage,
         selectedMode: CastMode,
+        onHome: () -> Unit,
+        onSettings: () -> Unit,
+        onLogs: () -> Unit,
+        onScan: () -> Unit,
         onLockedTap: () -> Unit,
         onStartCast: () -> Unit,
         onStopCast: () -> Unit,
@@ -797,7 +814,7 @@ class MainActivity : ComponentActivity() {
                 .navigationBarsPadding(),
         ) {
             HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant)
-            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Box(Modifier.fillMaxWidth().background(colors.background).padding(horizontal = 16.dp, vertical = 9.dp)) {
                 when {
                     isCasting -> YadaAction(
                         label = "停止投屏",
@@ -805,14 +822,13 @@ class MainActivity : ComponentActivity() {
                         icon = ImageVector.vectorResource(R.drawable.ic_stop_screen),
                         destructive = true,
                     )
-                    readyToCast -> YadaAction(
-                        label = when (selectedMode) {
-                            CastMode.CARLIFE -> "开始本机 CarLife 投屏"
-                            CastMode.RIDE -> "启动 M Power 骑行表盘"
-                        },
-                        onClick = onStartCast,
-                        icon = Icons.Outlined.PlayArrow,
-                        homePrimary = true,
+                    readyToCast -> ProjectionButton(
+                        if (selectedMode == CastMode.CARLIFE) "开始本机 CarLife 投屏" else "启动 "+state.rideSettings.theme.label+" 表盘",
+                        Icons.Outlined.PlayArrow, action = onStartCast,
+                    )
+                    state.destination == OutputDestination.INSTRUMENT -> ProjectionButton(
+                        if (state.connecting) "正在连接仪表…" else "扫描 WLAN 直连",
+                        Icons.Outlined.Search, enabled = !state.connecting, action = onScan,
                     )
                     else -> {
                         val lockedShape = RoundedCornerShape(14.dp)
@@ -839,6 +855,8 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+            HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant)
+            HomeLinks(selected = 0, home = onHome, settings = onSettings, logs = onLogs)
         }
     }
 
@@ -849,12 +867,10 @@ class MainActivity : ComponentActivity() {
         stage: HomeStage,
         selectedMode: CastMode,
         onSelectMode: (CastMode) -> Unit,
-        connectPulseTick: Int,
         showStage4Hint: Boolean,
         onDismissStage4Hint: () -> Unit,
         amapHasKey: Boolean,
         hasNotificationAccess: Boolean,
-        onScanDirect: () -> Unit,
         onOpenConnectionSheet: () -> Unit,
         onOpenMusicSheet: () -> Unit,
         onOpenAmapKeySheet: () -> Unit,
@@ -865,20 +881,6 @@ class MainActivity : ComponentActivity() {
     ) {
         val colors = MaterialTheme.colorScheme
         val browser = state.destination == OutputDestination.BROWSER
-        var pulsing by remember { mutableStateOf(false) }
-        LaunchedEffect(connectPulseTick) {
-            if (connectPulseTick > 0) {
-                pulsing = true
-                delay(700)
-                pulsing = false
-            }
-        }
-        val pulseBorder by animateColorAsState(
-            targetValue = if (pulsing) colors.primary else colors.outlineVariant,
-            animationSpec = tween(220),
-            label = "connect_card_pulse",
-        )
-
         if (showStage4Hint) {
             Stage4ExitHintBanner(
                 onOpenYadeaInfo = openYadeaInfo,
@@ -893,7 +895,110 @@ class MainActivity : ComponentActivity() {
             )
         }
 
-        // Section 1: Instrument Connection Card (High-frequency upfront)
+        // Live CarLife Preview & Host Launch Button (only when CarLife is running)
+        if (state.carLifeRunning && selectedMode == CastMode.CARLIFE) {
+            HomeCard {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text("CarLife 实时画面", fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                    YadaAction("全屏", fullScreen, modifier = Modifier, compact = true)
+                }
+                if (!state.carLifePictureReady) {
+                    val hostTitle = service.currentCarLifeHost?.title ?: selectedCarLifeHost?.title ?: "手机车联"
+                    YadaAction("打开 $hostTitle", {
+                        service.currentCarLifeHost?.launch(this@MainActivity, service::carLifeLaunchStatus)
+                            ?: Toast.makeText(this@MainActivity, missingCarLifeHost, Toast.LENGTH_LONG).show()
+                    })
+                }
+                if (showLiveSurface) {
+                    Box(
+                        Modifier.fillMaxWidth().aspectRatio(state.width.toFloat() / state.height)
+                            .clip(RoundedCornerShape(14.dp)).background(UiColor(0xFF080F24)),
+                    ) {
+                        AndroidView(modifier = Modifier.fillMaxSize(), factory = { PreviewView(it, service) })
+                    }
+                }
+            }
+        } else {
+            RideSample(
+                state.model, state.rideSettings, service::changeRideSettings,
+                allowBootPreview = stage != HomeStage.CASTING,
+            )
+
+        }
+
+        // Keep destination and handshake controls distinct from selecting a picture.
+        var vehicleMenuOpen by remember { mutableStateOf(false) }
+        RidePanel {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("车型", Modifier.padding(start = 3.dp, end = 10.dp), fontSize = 14.sp, color = colors.onSurfaceVariant)
+                if (browser) {
+                    Text("浏览器", Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                } else {
+                    Box(Modifier.weight(1f)) {
+                        TextButton(
+                            onClick = { vehicleMenuOpen = true },
+                            enabled = !state.outputSelectionLocked,
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 5.dp),
+                        ) {
+                            Text("雅迪通用 ▾", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        DropdownMenu(vehicleMenuOpen && !state.outputSelectionLocked, { vehicleMenuOpen = false }) {
+                            InstrumentModel.entries.forEach { choice ->
+                                DropdownMenuItem(
+                                    text = { Text("雅迪通用 · " + choice.title.replace("·", " · ")) },
+                                    onClick = {
+                                        vehicleMenuOpen = false
+                                        service.selectModel(choice)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+                if (!browser) RideTextAction("连接方式", onOpenConnectionSheet, ImageVector.vectorResource(R.drawable.ic_yada_wifi))
+                else Text("HTTP", color = colors.onSurfaceVariant, fontSize = 13.sp)
+            }
+            if (!browser) {
+                YadaSegments(InstrumentModel.entries, state.model, { it.title.substringBefore('·') },
+                    enabled = !state.outputSelectionLocked, onSelect = service::selectModel)
+            }
+            if (!browser && !state.connected) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(when {
+                        state.connecting -> state.connection
+                        stage == HomeStage.READY_TO_HANDSHAKE -> "已检测到仪表 Wi-Fi"
+                        else -> "已加入仪表热点？"
+                    }, Modifier.weight(1f).padding(start = 3.dp), fontSize = 13.sp, lineHeight = 18.sp, color = colors.onSurfaceVariant)
+                    RideTextAction("使用当前 Wi-Fi", service::useYadeaWifi)
+                }
+                if (state.directPeers.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("发现附近仪表（点选连接）：", fontSize = 12.sp, color = colors.onSurfaceVariant)
+                        state.directPeers.forEach { peer ->
+                            Row(
+                                Modifier.fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(colors.surfaceVariant)
+                                    .clickable { service.connectDirect(peer) }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(peer.name(), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                Text(peer.mac().takeLast(5), fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = colors.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+                if (state.directPeers.isNotEmpty()) Box(Modifier.size(10.dp))
+            } else if (!browser) {
+                Box(Modifier.size(10.dp))
+            }
+        }
         if (browser) {
             HomeCard {
                 Row(
@@ -943,143 +1048,33 @@ class MainActivity : ComponentActivity() {
                     Text("断开", color = Red, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
-        } else {
-            // Stage 1 / 2: Upfront Connection Card with pulse border on locked-CTA tap
-            val cardShape = RoundedCornerShape(20.dp)
-            Column(
-                Modifier.fillMaxWidth()
-                    .clip(cardShape)
-                    .background(colors.surface)
-                    .border(if (pulsing) 2.dp else 0.5.dp, pulseBorder, cardShape)
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(11.dp),
-            ) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        if (stage == HomeStage.READY_TO_HANDSHAKE) "已检测到雅迪仪表 Wi-Fi" else "第 1 步 · 连接仪表",
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Row(
-                        Modifier.clip(RoundedCornerShape(8.dp))
-                            .clickable(onClick = onOpenConnectionSheet)
-                            .padding(horizontal = 6.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("其他连接方式", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = colors.primary)
-                        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(16.dp), tint = colors.primary)
-                    }
-                }
-                Text(
-                    when {
-                        state.connecting -> state.connection
-                        stage == HomeStage.READY_TO_HANDSHAKE -> "优先扫描 WLAN 直连；也已检测到雅迪仪表 Wi-Fi，可直接点下方一键握手。"
-                        else -> "优先点击下方「扫描 WLAN 直连」搜索附近仪表；若已通过雅迪智行连上仪表 Wi-Fi，可点备用按钮握手。"
-                    },
-                    fontSize = 12.5.sp,
-                    lineHeight = 18.sp,
-                    color = colors.onSurfaceVariant,
-                )
-                YadaAction(
-                    label = if (state.connecting) "正在搜索 WLAN 直连仪表…" else "扫描 WLAN 直连",
-                    onClick = onScanDirect,
-                    icon = Icons.Outlined.Search,
-                    strong = true,
-                    enabled = !state.connecting,
-                )
-                if (state.directPeers.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("发现附近仪表（点选连接）：", fontSize = 12.sp, color = colors.onSurfaceVariant)
-                        state.directPeers.forEach { peer ->
-                            Row(
-                                Modifier.fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(colors.surfaceVariant)
-                                    .clickable { service.connectDirect(peer) }
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(peer.name(), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                                Text(peer.mac().takeLast(5), fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = colors.onSurfaceVariant)
-                            }
-                        }
-                    }
-                }
-                YadaAction(
-                    label = if (stage == HomeStage.READY_TO_HANDSHAKE)
-                        "使用已加入的仪表 Wi-Fi（已检测到热点）"
-                    else
-                        "备用：使用已加入的仪表 Wi-Fi",
-                    onClick = service::useYadeaWifi,
-                )
-            }
         }
 
-        // Section 2: Mutually Exclusive Cast Mode Cards (CarLife vs M Power)
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                "选择投屏画面（二选一）",
-                Modifier.padding(horizontal = 6.dp),
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = colors.onSurfaceVariant,
-            )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                CastModeCard(
-                    mode = CastMode.CARLIFE,
-                    selected = selectedMode == CastMode.CARLIFE,
-                    icon = ImageVector.vectorResource(R.drawable.ic_frame_speed),
-                    accent = Blue,
-                    modifier = Modifier.weight(1f),
-                    onClick = { onSelectMode(CastMode.CARLIFE) },
-                )
-                CastModeCard(
-                    mode = CastMode.RIDE,
-                    selected = selectedMode == CastMode.RIDE,
-                    icon = ImageVector.vectorResource(R.drawable.ic_yada_scooter),
-                    accent = Indigo,
-                    modifier = Modifier.weight(1f),
-                    onClick = { onSelectMode(CastMode.RIDE) },
-                )
-            }
+        RideThemePicker(
+            state.model,
+            state.rideSettings,
+            enabled = stage != HomeStage.CASTING,
+            onTheme = { choice ->
+                if (state.rideSettings.theme != choice) service.changeRideSettings(state.rideSettings.copy(theme = choice))
+                onSelectMode(CastMode.RIDE)
+            },
+            onCustomize = showRide,
+        )
 
-            // Dynamic 1-row lightweight quick bar for the selected mode
+        RidePanel {
+            Row(Modifier.fillMaxWidth().heightIn(min = 41.dp), verticalAlignment = Alignment.CenterVertically) {
+                RidePanelTitle("投屏画面", Modifier.weight(1f).padding(start = 3.dp))
+                Text("二选一", color = colors.onSurfaceVariant, fontSize = 12.sp, modifier = Modifier.padding(end = 3.dp))
+            }
+            YadaSegments(CastMode.entries, selectedMode, { if (it == CastMode.RIDE) state.rideSettings.theme.label + " 表盘" else it.title }, enabled = true, onSelect = onSelectMode)
+            Box(Modifier.size(6.dp))
             if (selectedMode == CastMode.RIDE) {
-                val sportStyle = state.rideSettings.layout == RideLayout.SPORT
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    QuickChip(
-                        label = if (sportStyle) "风格：战斗性能" else "风格：运动通勤",
-                        dotColor = Indigo,
-                        onClick = {
-                            val next = if (sportStyle) RideLayout.COMMUTE else RideLayout.SPORT
-                            service.changeRideSettings(state.rideSettings.withPreset(next))
-                        },
-                    )
-                    QuickChip(
-                        label = "音乐权限",
-                        dotColor = if (state.rideSettings.showMusic && hasNotificationAccess) Green
-                        else if (state.rideSettings.showMusic) Red else Orange,
-                        onClick = onOpenMusicSheet,
-                    )
-                    QuickChip(
-                        label = if (amapHasKey) "高德 Key · 已配置" else "高德 Key",
-                        dotColor = if (amapHasKey) Green else Orange,
-                        onClick = onOpenAmapKeySheet,
-                    )
-                    QuickChip(
-                        label = "表盘定制 ›",
-                        dotColor = null,
-                        onClick = showRide,
-                    )
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    QuickChip("音乐权限", if (state.rideSettings.showMusic && hasNotificationAccess) Green
+                        else if (state.rideSettings.showMusic) Red else Orange, onOpenMusicSheet)
+                    QuickChip(if (amapHasKey) "高德 Key · 已配置" else "高德 Key", if (amapHasKey) Green else Orange, onOpenAmapKeySheet)
+                    QuickChip("表盘与 BMS ›", null, showRide)
                 }
             } else {
                 var hostExpanded by remember { mutableStateOf(false) }
@@ -1119,6 +1114,7 @@ class MainActivity : ComponentActivity() {
                     )
                 }
             }
+            Box(Modifier.size(9.dp))
         }
 
         // Seamless switch confirmation bar when casting one mode and tapping the other card
@@ -1162,79 +1158,6 @@ class MainActivity : ComponentActivity() {
                     strong = true,
                 )
             }
-        }
-
-        // Live CarLife Preview & Host Launch Button (only when CarLife is running)
-        if (state.carLifeRunning && selectedMode == CastMode.CARLIFE) {
-            HomeCard {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text("CarLife 实时画面", fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
-                    YadaAction("全屏", fullScreen, modifier = Modifier, compact = true)
-                }
-                if (!state.carLifePictureReady) {
-                    val hostTitle = service.currentCarLifeHost?.title ?: selectedCarLifeHost?.title ?: "手机车联"
-                    YadaAction("打开 $hostTitle", {
-                        service.currentCarLifeHost?.launch(this@MainActivity, service::carLifeLaunchStatus)
-                            ?: Toast.makeText(this@MainActivity, missingCarLifeHost, Toast.LENGTH_LONG).show()
-                    })
-                }
-                if (showLiveSurface) {
-                    Box(
-                        Modifier.fillMaxWidth().aspectRatio(state.width.toFloat() / state.height)
-                            .clip(RoundedCornerShape(14.dp)).background(UiColor(0xFF080F24)),
-                    ) {
-                        AndroidView(modifier = Modifier.fillMaxSize(), factory = { PreviewView(it, service) })
-                    }
-                }
-            }
-        }
-    }
-
-    @Composable
-    private fun CastModeCard(
-        mode: CastMode,
-        selected: Boolean,
-        icon: ImageVector,
-        accent: UiColor,
-        modifier: Modifier = Modifier,
-        onClick: () -> Unit,
-    ) {
-        val colors = MaterialTheme.colorScheme
-        val shape = RoundedCornerShape(18.dp)
-        Column(
-            modifier
-                .clip(shape)
-                .background(if (selected) colors.primaryContainer.copy(alpha = 0.55f) else colors.surface)
-                .border(
-                    width = if (selected) 2.dp else 0.5.dp,
-                    color = if (selected) colors.primary else colors.outlineVariant,
-                    shape = shape,
-                )
-                .clickable(onClick = onClick)
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(
-                    Modifier.size(32.dp).background(accent.copy(alpha = 0.14f), RoundedCornerShape(9.dp)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(icon, null, Modifier.size(18.dp), tint = accent)
-                }
-                if (selected) {
-                    Icon(Icons.Outlined.CheckCircle, null, Modifier.size(19.dp), tint = colors.primary)
-                }
-            }
-            Text(mode.title, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = colors.onSurface)
-            Text(mode.subtitle, fontSize = 11.5.sp, lineHeight = 16.sp, color = colors.onSurfaceVariant)
         }
     }
 
@@ -1641,7 +1564,7 @@ class MainActivity : ComponentActivity() {
             .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant, previewShape).padding(6.dp)) {
             AndroidView(
                 modifier = Modifier.fillMaxWidth().aspectRatio(800f / 480f).clip(RoundedCornerShape(14.dp))
-                    .semantics { contentDescription = "M Power 骑行表盘预览" },
+                    .semantics { contentDescription = state.rideSettings.theme.label + " 骑行表盘预览" },
                 factory = { context -> RideDashboardPreview(context, service::drawRidePreview) },
             )
         }
@@ -1766,15 +1689,64 @@ class MainActivity : ComponentActivity() {
     ) {
         val state by navigation.state.collectAsState()
         var keyword by rememberSaveable { mutableStateOf("") }
-        Group("高德骑行") {
+        var linked by remember { mutableStateOf(RideMediaAccessService.enabled(this@MainActivity)) }
+        Group("高德地图联动 · 免 Key") {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("系统通知访问权限范围较广。开启后，本功能仅在本机解析高德地图通知，不保存通知内容。")
+                Text("在高德开始骑行导航。仅显示通知中的转向和距离，15 秒未更新即隐藏。无路线底图，请以高德为准。")
+                Button(onClick = {
+                    linked = !linked
+                    RideMediaAccessService.enable(this@MainActivity, linked)
+                }) { Text(if (linked) "关闭导航联动" else "开启导航联动") }
+                if (linked) {
+                    if (state.destination != null) Text("内置路线优先，请先结束下方导航。")
+                    TextButton(onClick = { open("", android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS) }) {
+                        Text("管理通知访问权限")
+                    }
+                    Button(onClick = {
+                        if (!RideNowPlaying.hasAccess(this@MainActivity)) {
+                            open("", android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+                        } else {
+                            val intent = packageManager.getLaunchIntentForPackage(RideMediaAccessService.AMAP)
+                            if (intent == null || runCatching { startActivity(intent) }.isFailure)
+                                Toast.makeText(this@MainActivity, "请先安装或手动打开高德地图", Toast.LENGTH_SHORT).show()
+                        }
+                    }) { Text("打开高德地图") }
+                }
+            }
+        }
+        val gpsEnabled = remember(resumed, ridePrecise) {
+            runCatching {
+                getSystemService(android.location.LocationManager::class.java)
+                    ?.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER) == true
+            }.getOrDefault(false)
+        }
+        LaunchedEffect(resumed, ridePrecise, gpsEnabled, state.hasKey) {
+            if (resumed && ridePrecise && gpsEnabled && state.hasKey) projection?.refreshRideLocation()
+        }
+        Group("内置路线 · 可选 Key") {
             Setting(Icons.Outlined.Settings, Blue, "高德 Web 服务 Key（申请教程与配置）",
                 if (state.hasKey) "已配置" else "未配置", onClick = onOpenKeySheet)
             if (state.hasKey) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("按高德电动车路线绘制指引线，不含街道底图。定位过期时暂停指引。",
+                        style = MaterialTheme.typography.bodySmall)
+                    if (!ridePrecise) {
+                        Text("搜索和规划路线需要精确位置。", style = MaterialTheme.typography.bodyMedium)
+                        TextButton(onClick = { previewLocationPermissions.launch(ridePermissions()) }) {
+                            Text("允许精确位置")
+                        }
+                        TextButton(onClick = { openAppDetails(packageName) }) { Text("打开应用设置") }
+                    } else if (!gpsEnabled) {
+                        Text("请开启系统定位后再规划路线。", style = MaterialTheme.typography.bodyMedium)
+                        TextButton(onClick = { open("", android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS) }) {
+                            Text("打开定位设置")
+                        }
+                    }
                     if (state.destination == null) {
                         OutlinedTextField(keyword, { keyword = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                             label = { Text("目的地") })
-                        Button(onClick = { navigation.search(keyword) }, enabled = keyword.isNotBlank() && !state.busy) {
+                        Button(onClick = { navigation.search(keyword) }, enabled = keyword.isNotBlank() && !state.busy && ridePrecise && gpsEnabled) {
                             Text("搜索目的地")
                         }
                     } else {
@@ -1787,7 +1759,7 @@ class MainActivity : ComponentActivity() {
                 }
                 state.places.forEach { place ->
                     Rule()
-                    Setting(Icons.Outlined.PlayArrow, Blue, place.name, place.address, enabled = !state.busy) {
+                    Setting(Icons.Outlined.PlayArrow, Blue, place.name, place.address, enabled = !state.busy && ridePrecise && gpsEnabled) {
                         navigation.start(place)
                     }
                 }

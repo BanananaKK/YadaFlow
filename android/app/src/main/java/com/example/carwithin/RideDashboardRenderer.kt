@@ -42,6 +42,11 @@ internal data class RideDashboardReading(
     val peakG: Float? = null,
     val wattHoursPerKm: Double? = null,
     val rangeKm: Double? = null,
+    val guideMode: RideGuideMode = RideGuideMode.FREE,
+    val liveG: Float? = null,
+    val trackFix: android.location.Location? = null,
+    val clockText: String? = null,
+    val noticeAgeSeconds: Int? = null,
 )
 
 internal class RideDashboardRenderer(context: Context) {
@@ -87,6 +92,39 @@ internal class RideDashboardRenderer(context: Context) {
     private val rightCardX get() = dialCx + 120f + sideGap
     private var activeCardRightInset = 0f
 
+    private val navRenderer by lazy(LazyThreadSafetyMode.NONE) { AeroNavDashboardRenderer(context.applicationContext) }
+    private val trackRenderer by lazy(LazyThreadSafetyMode.NONE) { TrackDashboardRenderer(context.applicationContext) }
+
+    // Canvas is already translated to the top-left of the selected physical viewport.
+    // Five inch uses exactly 800×384 inside the application's 800×480 phone source.
+    fun drawTheme(
+        canvas: Canvas, reading: RideDashboardReading, settings: RideDashboardSettings, light: Boolean,
+        model: InstrumentModel, width: Float, height: Float, bootMs: Long? = null,
+        nowMs: Long = android.os.SystemClock.elapsedRealtime(),
+    ) {
+        if (width <= 0f || height <= 0f) return
+        val save = canvas.save()
+        try {
+            canvas.clipRect(0f, 0f, width, height)
+            when (settings.theme) {
+                RideTheme.NAV -> navRenderer.draw(canvas, reading, settings, light, model, width, height, nowMs, bootMs)
+                RideTheme.F1 -> trackRenderer.draw(canvas, reading, settings, light, model, width, height, nowMs, bootMs)
+                RideTheme.M_POWER -> {
+                    val scale = minOf(width / WIDTH, height / 384f)
+                    val logicalW = width / scale
+                    val wide = logicalW > WIDTH + 1f
+                    val seven = model == InstrumentModel.YADEA_7
+                    canvas.translate(0f, (height - 384f * scale) * .5f)
+                    canvas.scale(scale, scale)
+                    canvas.clipRect(0f, 0f, logicalW, 384f)
+                    canvas.translate(0f, -INSTRUMENT_TOP)
+                    draw(canvas, reading, settings, light, logicalW, if (wide) 104f else 0f,
+                        if (wide && seven) 36f else 0f, if (!wide) 0f else if (seven) 6f else 8f)
+                }
+            }
+        } finally { canvas.restoreToCount(save) }
+    }
+
     fun draw(
         canvas: Canvas,
         reading: RideDashboardReading,
@@ -96,7 +134,17 @@ internal class RideDashboardRenderer(context: Context) {
         topRightOrbInset: Float = 0f,
         bottomRightOrbInset: Float = 0f,
         topLeftClearance: Float = 0f,
+        model: InstrumentModel = InstrumentModel.YADEA,
+        bootMs: Long? = null,
     ) {
+        if (settings.theme != RideTheme.M_POWER) {
+            val save = canvas.save()
+            try {
+                canvas.translate(0f, INSTRUMENT_TOP)
+                drawTheme(canvas, reading, settings, light, model, canvasWidth, 384f, bootMs)
+            } finally { canvas.restoreToCount(save) }
+            return
+        }
         logicalWidth = canvasWidth.coerceAtLeast(WIDTH.toFloat())
         this.topRightOrbInset = topRightOrbInset.coerceAtLeast(0f)
         this.bottomRightOrbInset = bottomRightOrbInset.coerceAtLeast(0f)
@@ -290,9 +338,9 @@ internal class RideDashboardRenderer(context: Context) {
             round(c, 12f, 13f, 56f, 57f, 12f, alpha(accent, if (close) 0.22f else 0.16f))
             direction(c, cue?.turn, 34f, 35f, 26f, 3f, if (close || cue == null || p.light) accent else p.paper)
             if (cue == null) {
-                text(c, r.bearing?.let(::headingText) ?: "自由骑行", 66f, 39f, 24f, p.paper, bold)
-                bounded(c, r.accuracy?.let { "自由骑行 · GPS ±$it m" } ?: "自由骑行 · 等待 GPS",
-                    66f, 61f, cardW - 74f, 12.5f, p.secondary, medium)
+                val label = if (r.guideMode == RideGuideMode.FREE) r.bearing?.let(::headingText) else null
+                bounded(c, label ?: r.guideMode.title, 66f, 39f, cardW - 74f, 23f, p.paper, bold)
+                bounded(c, r.guideMode.detail, 66f, 61f, cardW - 74f, 12.5f, p.secondary, medium)
             } else {
                 valueUnit(c, distanceNumber(cue.distanceMeters), if (cue.distanceMeters < 1000) "m" else "km",
                     66f, 41f, 28f, 13.5f, p, dial)
@@ -300,12 +348,41 @@ internal class RideDashboardRenderer(context: Context) {
                     if (close) p.amber else p.paper, medium)
             }
             rect(c, 12f, 70f, cardW - 12f, 71f, p.border)
-            radar(c, r, p, accent)
+            val frame = RideGuideFrame(r.guideMode, cue)
+            if (frame.canDrawRoute || frame.canDrawTrail(r.trail.size)) {
+                radar(c, r, p, accent)
+            } else {
+                guidanceFallback(c, frame, p, accent)
+            }
             val left = cue?.remainingMeters?.let { "剩余 ${distanceText(it)}" }
-                ?: if (r.accuracy == null) "GPS 定位中" else "GPS 已定位"
+                ?: r.accuracy?.let { "GPS ±$it m" } ?: "GPS 未定位"
             val right = cue?.remainingMinutes?.let { "约 $it 分钟" } ?: r.bearing?.let(::headingText).orEmpty()
             capsule(c, 10f, 212f, cardW - 20f, 28f, p, left, right, accent)
         }
+    }
+
+    // Never substitute a radar, a marker or invented streets for missing geometry.
+    private fun guidanceFallback(c: Canvas, frame: RideGuideFrame, p: Palette, accent: Int) {
+        val turn = frame.cue?.turn
+        val notice = frame.mode == RideGuideMode.NOTICE
+        val label = when (frame.mode) {
+            RideGuideMode.NOTICE -> "高德通知 · 无路线图"
+            RideGuideMode.GPS -> "定位后显示轨迹"
+            RideGuideMode.ARRIVED -> "本次导航完成"
+            RideGuideMode.REROUTING, RideGuideMode.MATCHING, RideGuideMode.OFF_ROUTE -> "路线指引已暂停"
+            else -> "暂无路线图"
+        }
+        round(c, 10f, 81f, cardW - 10f, 202f, 11f, alpha(accent, 0.045f))
+        if (notice && turn != null) {
+            direction(c, turn, cardCx, 124f, 50f, 5f, accent)
+        } else if (frame.mode == RideGuideMode.ARRIVED) {
+            direction(c, RideTurn.FINISH, cardCx, 124f, 38f, 3f, accent)
+        } else {
+            // A neutral broken line denotes unavailable data, not a position.
+            for (i in -1..1) round(c, cardCx + i * 16f - 5f, 123f,
+                cardCx + i * 16f + 5f, 127f, 2f, alpha(accent, if (i == 0) 0.8f else 0.4f))
+        }
+        centered(c, label, cardCx, 174f, 14f, if (notice) p.paper else p.secondary, medium)
     }
 
     private fun miniNav(c: Canvas, r: RideDashboardReading, p: Palette, dial: Typeface) {
@@ -317,13 +394,18 @@ internal class RideDashboardRenderer(context: Context) {
             if (!p.light || close) rect(c, 0f, 72f, cardW, 74f, accent)
             direction(c, cue?.turn, 32f, 38f, 28f, 3f, Color.WHITE)
             if (cue == null) {
-                text(c, "自由骑行", 60f, 38f, 22f, Color.WHITE, bold)
-                text(c, r.bearing?.let(::headingText) ?: "等待路线", 60f, 59f, 13f, p.islandSub, medium)
+                bounded(c, r.guideMode.title, 60f, 38f, cardW - 72f, 21f, Color.WHITE, bold)
+                bounded(c, r.guideMode.detail, 60f, 59f, cardW - 72f, 13f, p.islandSub, medium)
             } else {
                 text(c, distanceText(cue.distanceMeters), 60f, 38f, 24f, Color.WHITE, dial)
                 bounded(c, "${cue.turn.label} · ${cue.road}", 60f, 59f, cardW - 72f, 13f, p.islandSub, medium)
             }
-            text(c, cue?.remainingMeters?.let { "剩余 ${distanceText(it)}" } ?: "高德骑行", 14f, 102f, 12f, p.secondary, medium)
+            val source = when {
+                r.guideMode == RideGuideMode.NOTICE -> "高德通知"
+                cue?.remainingMeters != null -> "剩余 ${distanceText(cue.remainingMeters)}"
+                else -> "无路线图"
+            }
+            text(c, source, 14f, 102f, 12f, p.secondary, medium)
             val hint = cue?.remainingMinutes?.let { "约 $it 分钟" }
                 ?: r.accuracy?.let { "GPS ±$it m" } ?: "等待 GPS"
             text(c, hint, cardW - 14f, 102f, 12f, accent, medium, RIGHT)
@@ -363,7 +445,7 @@ internal class RideDashboardRenderer(context: Context) {
         fun project(points: List<Pair<Float, Float>>) = points.map { (east, north) ->
             (ax + (east * cosH - north * sinH) * scale) to (ay - (east * sinH + north * cosH) * scale)
         }
-        if (cue == null) {
+        if (cue == null || cue.upcoming.isEmpty()) {
             val compass = listOf("N", "E", "S", "W")
             for ((i, label) in compass.withIndex()) {
                 val rad = radians(i * 90f - direction)
@@ -480,7 +562,7 @@ internal class RideDashboardRenderer(context: Context) {
                 arrow(0f, -11f, -90f)
             }
             null -> {
-                polygon(c, color, -10f, 1f, 10f, -11f, 3f, 11f, 0f, 2f)
+                line(c, -8f, 0f, 8f, 0f, 2.5f, color)
                 c.restore()
                 return
             }

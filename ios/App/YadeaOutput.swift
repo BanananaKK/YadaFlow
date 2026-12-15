@@ -59,9 +59,11 @@ final class YadeaOutput {
         session?.updateFraming(framing)
     }
 
-    func displayDashboardFrame(_ image: CGImage?) {
+    func displayDashboardFrame(_ image: CGImage?, nativeLayout: Bool, validUntil: Date?) {
         guard let session else { return }
-        queue.async { session.setDashboardFrame(image.map { CIImage(cgImage: $0) }) }
+        queue.async {
+            session.setDashboardFrame(image.map { CIImage(cgImage: $0) }, nativeLayout: nativeLayout, validUntil: validUntil)
+        }
     }
 
     func setCalibrationEnabled(_ enabled: Bool) {
@@ -117,7 +119,8 @@ final class YadeaOutput {
         private var rxBuffer: [UInt8] = []
         private var localAddress = ""
         private var targetAddress = ""
-        private var reconnectAttempts = 0
+        private var reconnectDeadline: TimeInterval?
+        private var reopenedImageChannel = false
         private var reportedReady = false
         /// 缓冲里拼不出帧、又一直等不到新字节时的连续等待次数（超过就按垃圾字节处理）。
         private var stallWaits = 0
@@ -128,9 +131,12 @@ final class YadeaOutput {
         private var waitingForIDR = true
         private var latest: CIImage?
         private var dashboardFrame: CIImage?
+        private var dashboardDeadline: Date?
+        private var lastLoggedDeadline: Date?
+        private var lastFrameLogAt: TimeInterval = 0
+        private var nativeDashboardLayout = false
         private var showsCalibration = false
         private var calibrationFrame = 0
-        private var displayProfile: YadeaInstrumentProfile
         private var displayArea: YadeaDisplayArea
 
         func setCalibrationEnabled(_ enabled: Bool) {
@@ -140,11 +146,14 @@ final class YadeaOutput {
         }
 
         func setDisplayArea(_ area: YadeaDisplayArea) {
-            displayArea = area.bounded(for: displayProfile)
+            displayArea = area.bounded(for: profile)
             fresh = true
         }
 
-        func setDashboardFrame(_ image: CIImage?) {
+        func setDashboardFrame(_ image: CIImage?, nativeLayout: Bool, validUntil: Date?) {
+            guard lock.withLock({ !cancelled && acceptingFrames }) else { return }
+            dashboardDeadline = image == nil ? nil : validUntil
+            nativeDashboardLayout = nativeLayout
             dashboardFrame = image
             fresh = true
         }
@@ -192,7 +201,6 @@ final class YadeaOutput {
             self.queue = queue
             self.keyMap = keyMap
             self.profile = profile
-            self.displayProfile = profile
             self.displayArea = displayArea.bounded(for: profile)
             navConfig = profile.fallback
             self.framing = framing
@@ -219,11 +227,13 @@ final class YadeaOutput {
             fresh = true
             localAddress = local
             targetAddress = target
+            reopenedImageChannel = false
             report("正在连接雅迪仪表…")
             do {
                 udp = try NinebotUDPSocket(localIP: local, localPort: 0, remoteIP: target, remotePort: YadeaProtocol.imagePort)
                 let control = YadeaTCPSocket()
-                try control.connect(remoteIP: target, port: YadeaProtocol.controlPort)
+                try control.connect(remoteIP: target, port: YadeaProtocol.controlPort,
+                                    timeout: reconnectDeadline == nil ? 4 : 1)
                 tcp = control
                 onLog("雅迪：TCP 8888 控制 + UDP 8889 图片 · JPEG 分片")
                 // 启动序列：HEARTBEAT + NAV_START 合并一条 TCP 发送
@@ -243,7 +253,7 @@ final class YadeaOutput {
                 self.timer = timer
                 timer.resume()
             } catch {
-                if reconnectAttempts > 0 { reconnectControl(after: error) }
+                if reconnectDeadline != nil { reconnectControl(after: error) }
                 else { fail(error) }
             }
         }
@@ -335,7 +345,7 @@ final class YadeaOutput {
                     beginRunning(now: now)
                 }
             case .running:
-                if reconnectAttempts > 0, now - negotiatedAt >= 20 { reconnectAttempts = 0 }
+                if reconnectDeadline != nil, now - negotiatedAt >= 20 { reconnectDeadline = nil }
                 // 投屏期间也要持续收包：仪表可能在此时上报按键（车把按键 → CarPlay）。
                 guard drainIncoming() else { return }
                 runFrameAndHeartbeat(now: now)
@@ -368,29 +378,37 @@ final class YadeaOutput {
             rxBuffer.removeAll()
             stallWaits = 0
             lastWaitSize = 0
-            guard reconnectAttempts < 3 else {
-                fail(error)
-                if reportedReady {
-                    DispatchQueue.main.async { [weak self] in
-                        guard let self, self.active else { return }
-                        self.onConnectionLost()
-                    }
-                }
-                return
+            let firstAttempt = reconnectDeadline == nil
+            if firstAttempt {
+                reconnectDeadline = ProcessInfo.processInfo.systemUptime + 30
+                onLog("雅迪连接中断，等待仪表 Wi-Fi 恢复：\(error.localizedDescription)")
             }
-            reconnectAttempts += 1
             phase = .connecting
-            onLog("雅迪控制连接恢复 \(reconnectAttempts)/3：\(error.localizedDescription)")
-            queue.asyncAfter(deadline: .now() + .seconds(2)) { [weak self] in
-                guard let self, self.active else { return }
-                if let local = ReceiverConfiguration.wifiIPv4Address(),
-                   let gateway = PxcConnection.gateway(for: self.targetAddress),
-                   PxcConnection.gateway(for: local) == gateway {
+            report("正在等待雅迪仪表 Wi-Fi 恢复…")
+            retryControl(after: error, delay: firstAttempt ? 0 : 0.5)
+        }
+
+        private func retryControl(after error: Error, delay: TimeInterval) {
+            queue.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self, self.active, let deadline = self.reconnectDeadline else { return }
+                guard ProcessInfo.processInfo.systemUptime < deadline else {
+                    self.fail(error)
+                    return
+                }
+                if let local = self.instrumentWiFiAddress() {
+                    self.onLog("雅迪 Wi-Fi 已有可用地址，重新建立控制和图片通道")
                     self.start(local, self.targetAddress)
                 } else {
-                    self.reconnectControl(after: error)
+                    self.retryControl(after: error, delay: 0.25)
                 }
             }
+        }
+
+        private func instrumentWiFiAddress() -> String? {
+            guard let local = ReceiverConfiguration.wifiIPv4Address(),
+                  let gateway = PxcConnection.gateway(for: targetAddress),
+                  PxcConnection.gateway(for: local) == gateway else { return nil }
+            return local
         }
 
         private func handle(type: UInt8, payload: [UInt8]) {
@@ -399,11 +417,6 @@ final class YadeaOutput {
                 let negotiated = YadeaProtocol.parseNavDisplayConfig(payload, fallback: profile.fallback)
                 if negotiated != navConfig { fresh = true }
                 navConfig = negotiated
-                let resolvedProfile = YadeaInstrumentProfile.negotiated(width: negotiated.width, height: negotiated.height) ?? profile
-                if resolvedProfile != displayProfile {
-                    displayProfile = resolvedProfile
-                    setDisplayArea(.saved(for: resolvedProfile))
-                }
                 onLog("协商成功：\(navConfig.summary)，capability=0x\(String(format: "%02X", navConfig.capabilities))")
                 if !reportedReady {
                     reportedReady = true
@@ -444,13 +457,15 @@ final class YadeaOutput {
             if fireKey(type: type, payload: payload) { return }
             let token = YadeaKeyMap.token(type: type, payload: payload, limit: 12)
             guard seenTokens.insert(token).inserted else { return }
-            onLog("仪表上行 \(token)（未映射：把这串填进「仪表按键」里对应动作即可）")
+            onLog("仪表上行 \(token)")
         }
 
         /// 命中用户映射就执行并返回 true；150 毫秒内同一动作只认一次。
+        private static let handlebarEnabled = false
+
         @discardableResult
         private func fireKey(type: UInt8, payload: [UInt8]) -> Bool {
-            guard let action = keyMap.match(type: type, payload: payload) else { return false }
+            guard Self.handlebarEnabled, let action = keyMap.match(type: type, payload: payload) else { return false }
             let now = ProcessInfo.processInfo.systemUptime
             if now - lastActionAt[action.rawValue, default: -1] < 0.15 { return true }
             lastActionAt[action.rawValue] = now
@@ -537,6 +552,10 @@ final class YadeaOutput {
             nextHeartbeat = now
             if startingOutput {
                 statsStartedAt = now
+                sentFrames = 0
+                sentNewFrames = 0
+                sentJPEGBytes = 0
+                lastLoggedDeadline = nil
             }
             let display = navConfig
             DispatchQueue.main.async { [weak self] in
@@ -559,6 +578,11 @@ final class YadeaOutput {
                 } catch let error as YadeaError where error.isTransient {}
                 catch { reconnectControl(after: error); return }
             }
+            // Never retransmit a frozen turn/speed JPEG after the originating fix
+            // expires. Keep heartbeats running; do not fall back to hidden CarPlay.
+            if !showsCalibration, dashboardFrame != nil {
+                guard RideFramePolicy.maySend(until: dashboardDeadline, now: Date()) else { return }
+            }
             // 按仪表协商的帧率发送。
             guard now >= nextFrameAt else { return }
             nextFrameAt += outputInterval
@@ -571,16 +595,19 @@ final class YadeaOutput {
             let newFrame = showsCalibration || fresh || cachedJPEGWidth != navConfig.width || cachedJPEGHeight != targetHeight
             if newFrame {
                 let legacyFiveInch = navConfig.width == 800 && (targetHeight == 384 || targetHeight == 480)
-                let area = displayArea.viewport(profile: displayProfile, width: navConfig.width, height: targetHeight)
+                let area = displayArea.viewport(profile: profile, width: navConfig.width, height: targetHeight)
                 if showsCalibration {
                     guard let frame = makeCalibrationImage(width: navConfig.width, height: targetHeight, area: area) else { return }
                     cachedJPEG = encodeJPEG(frame)
+                } else if nativeDashboardLayout, let image = dashboardFrame,
+                          image.extent.width == CGFloat(navConfig.width),
+                          image.extent.height == CGFloat(targetHeight) || (legacyFiveInch && image.extent.height == 480) {
+                    // NavFirst already applied the negotiated profile's margins. Center-crop 480 to 384 once.
+                    let offset = (image.extent.height - CGFloat(targetHeight)) / 2
+                    let bounds = CGRect(x: 0, y: 0, width: navConfig.width, height: targetHeight)
+                    cachedJPEG = encodeJPEG(image.transformed(by: CGAffineTransform(translationX: 0, y: -offset)).cropped(to: bounds))
                 } else {
                     guard let image = dashboardFrame ?? latest else { return }
-                    if dashboardFrame != nil, displayProfile.isWide {
-                        // The dashboard renderer switches to the negotiated profile on the main queue.
-                        guard image.extent.size == CGSize(width: displayProfile.width, height: displayProfile.height) else { return }
-                    }
                     let activeFraming = dashboardFrame != nil ? YadeaFraming(scalePercent: 100, verticalPercent: -25) : framing
                     let frame = fittedImage(image, width: navConfig.width, height: targetHeight,
                                             area: area, framing: activeFraming,
@@ -592,6 +619,8 @@ final class YadeaOutput {
                 fresh = false
             }
             guard let jpeg = cachedJPEG else { return }
+            if !showsCalibration, dashboardFrame != nil,
+               !RideFramePolicy.maySend(until: dashboardDeadline, now: Date()) { return }
             let timestamp = UInt32(Int64(Date().timeIntervalSince1970 * 1000) & 0xFFFFFFFF)
             let frames = YadeaProtocol.buildImageFrames(image: YadeaProtocol.bytes(jpeg), imageSeq: imageSequence,
                                                         timestamp: timestamp)
@@ -605,6 +634,17 @@ final class YadeaOutput {
                         usleep(500)
                     }
                 }
+                if !showsCalibration, dashboardFrame != nil, let deadline = dashboardDeadline,
+                   deadline != lastLoggedDeadline, now - lastFrameLogAt >= 0.5 {
+                    // RideFramePolicy caps future timestamps at render time.
+                    let origin = deadline.addingTimeInterval(-RideFramePolicy.maxAge)
+                    let sample = Int64(origin.timeIntervalSince1970 * 1000)
+                    let elapsed = Int(Date().timeIntervalSince(origin) * 1000)
+                    onLog("雅迪表盘帧来源 \(sample) · 至手机发完 \(elapsed) ms")
+                    lastLoggedDeadline = deadline
+                    lastFrameLogAt = now
+                }
+                reopenedImageChannel = false
                 imageSequence &+= 1
                 if showsCalibration { calibrationFrame = (calibrationFrame + 1) % 1_000_000 }
                 sentFrames += 1
@@ -612,14 +652,17 @@ final class YadeaOutput {
                 sentJPEGBytes += jpeg.count
             } catch let error as NinebotSocketError where error.isTransient {}
             catch {
-                // 网络切换（家里换公司、切热点、后台回来）后旧的 UDP socket 还绑在失效的本机地址上，
-                // 发送会直接返回 EADDRNOTAVAIL(49)。这里原地重开图片通道，不用手动重连。
-                if isAddressLost(error), rebuildUDP() {
-                    onLog("雅迪：本机地址已变化，已重开图片通道，继续投屏")
-                    nextFrameAt = now + outputInterval
-                    return
+                if isAddressLost(error) {
+                    if !reopenedImageChannel, rebuildUDP() {
+                        reopenedImageChannel = true
+                        onLog("雅迪：已重开图片通道，等待下一帧确认恢复")
+                        nextFrameAt = now + outputInterval
+                    } else {
+                        reconnectControl(after: error)
+                    }
+                } else {
+                    fail(error)
                 }
-                fail(error)
             }
         }
 
@@ -644,18 +687,14 @@ final class YadeaOutput {
             return code == EADDRNOTAVAIL || code == ENETDOWN || code == ENETUNREACH
         }
 
-        /// 重开图片通道：先试原本机地址，再试 0.0.0.0（交给内核按路由选源地址）。
+        /// 只有原地址还在时才单独重开 UDP。地址变化后由重连重新建立两个通道。
         private func rebuildUDP() -> Bool {
-            guard !targetAddress.isEmpty else { return false }
-            for local in [localAddress, "0.0.0.0"] where !local.isEmpty {
-                if let socket = try? NinebotUDPSocket(localIP: local, localPort: 0,
-                                                      remoteIP: targetAddress,
-                                                      remotePort: YadeaProtocol.imagePort) {
-                    udp = socket
-                    return true
-                }
-            }
-            return false
+            guard let local = instrumentWiFiAddress(), local == localAddress,
+                  let socket = try? NinebotUDPSocket(localIP: local, localPort: 0,
+                                                     remoteIP: targetAddress,
+                                                     remotePort: YadeaProtocol.imagePort) else { return false }
+            udp = socket
+            return true
         }
 
         // MARK: - JPEG 编码
@@ -883,6 +922,12 @@ final class YadeaOutput {
             onLog(message)
             report(message)
             close()
+            // All terminal paths, including the initial handshake and UDP loss.
+            // Manual stop/replacement sets cancelled and must not stop a newer session.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.active else { return }
+                self.onConnectionLost()
+            }
         }
 
         func close() {
@@ -904,6 +949,8 @@ final class YadeaOutput {
             decoder?.invalidate()
             decoder = nil
             latest = nil
+            dashboardFrame = nil
+            dashboardDeadline = nil
             cachedJPEG = nil
             cachedJPEGWidth = 0
             cachedJPEGHeight = 0
@@ -919,7 +966,7 @@ private enum YadeaError: LocalizedError {
 
     var isTransient: Bool {
         guard case .system(_, let code) = self else { return false }
-        return code == EAGAIN || code == EWOULDBLOCK || code == EINTR || code == ECONNRESET
+        return code == EAGAIN || code == EWOULDBLOCK || code == EINTR
     }
 
     var errorDescription: String? {

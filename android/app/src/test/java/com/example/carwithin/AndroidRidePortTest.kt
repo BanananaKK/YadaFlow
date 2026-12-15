@@ -51,9 +51,9 @@ class AndroidRidePortTest {
         assertEquals(800 to 384, model.carLifeCanvas(model.defaultDisplayArea))
         assertEquals(800 to 384, model.carLifeCanvas(OutputDisplayArea(left = 9, top = 24, bottom = 32)))
         val sixInch = InstrumentModel.YADEA_6
-        assertEquals(960 to 288, sixInch.carLifeCanvas(sixInch.defaultDisplayArea))
-        assertEquals(958 to 286,
-            sixInch.carLifeCanvas(sixInch.defaultDisplayArea.copy(left = 1, top = 41)))
+        assertEquals(936 to 368, sixInch.carLifeCanvas(sixInch.defaultDisplayArea))
+        assertEquals(934 to 366,
+            sixInch.carLifeCanvas(sixInch.defaultDisplayArea.copy(left = 13, top = 9)))
     }
 
     @Test fun negotiatedWideRideOutputSelectsTheMatchingLayoutWithFiveInchSelected() {
@@ -92,14 +92,14 @@ class AndroidRidePortTest {
         val model = InstrumentModel.YADEA_6
         val profile = model.profile
         val area = OutputDisplayArea.decode(null, model.defaultDisplayArea)
-        assertEquals(OutputDisplayArea(top = 40, bottom = 56), area)
+        assertEquals(OutputDisplayArea(left = 12, right = 12, top = 8, bottom = 8), area)
         val width = area.contentWidth(profile.width())
         val height = area.contentHeight(profile.height())
-        assertEquals(960, width)
-        assertEquals(288, height)
-        assertArrayEquals(floatArrayOf(0f, 0f, 960f, 288f),
-            profile.rect(960, 288, width, height, StreamProfile.Scale.FIT), 0.01f)
-        assertArrayEquals(floatArrayOf(225.6f, 0f, 734.4f, 288f),
+        assertEquals(936, width)
+        assertEquals(368, height)
+        assertArrayEquals(floatArrayOf(0f, 0f, 936f, 368f),
+            profile.rect(936, 368, width, height, StreamProfile.Scale.FIT), 0.01f)
+        assertArrayEquals(floatArrayOf(142.93f, 0f, 793.07f, 368f),
             profile.rect(848, 480, width, height, StreamProfile.Scale.FIT), 0.01f)
         assertEquals(OutputDisplayArea(top = 32, bottom = 64),
             OutputDisplayArea.decode("0,0,32,64", model.defaultDisplayArea))

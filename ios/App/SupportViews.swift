@@ -10,7 +10,7 @@ final class YadeaTipViewController: UITableViewController {
 
     init() {
         super.init(style: .insetGrouped)
-        title = "打赏"
+        title = "请喝咖啡"
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -34,7 +34,7 @@ final class YadeaTipViewController: UITableViewController {
             content.text = "感谢支持 YadaFlow"
             content.textProperties.font = .preferredFont(forTextStyle: .headline)
             content.textProperties.numberOfLines = 0
-            content.secondaryText = "打赏完全自愿，点击收款码可放大查看或保存。"
+            content.secondaryText = "支持完全自愿，点击收款码可放大查看或保存。"
             content.secondaryTextProperties.numberOfLines = 0
             cell.contentConfiguration = content
             return cell

@@ -51,7 +51,7 @@ enum YadeaInstrumentProfile: Int, CaseIterable {
     var dockRightInset: CGFloat { self == .sevenInch ? 36 : 0 }
     var cardWidth: CGFloat { (logicalWidth - 2 * Self.sideMargin - Self.dialDiameter - 2 * Self.sideGap) / 2 }
     var fallback: NavDisplayConfig { NavDisplayConfig(width: width, height: height) }
-    var defaultDisplayArea: YadeaDisplayArea { self == .sixInch ? .init(top: 40, bottom: 56) : .init() }
+    var defaultDisplayArea: YadeaDisplayArea { self == .sixInch ? .init(left: 12, right: 12, top: 8, bottom: 8) : .init() }
 
     static func negotiated(width: Int, height: Int) -> Self? {
         if width == 800, height == 480 { return .fiveInch }
@@ -342,6 +342,36 @@ enum YadeaProtocol {
 
     static func bytes(_ data: Data) -> [UInt8] { [UInt8](data) }
     static func data(_ bytes: [UInt8]) -> Data { Data(bytes) }
+
+    /// 由雅迪 BLE MAC 推算仪表 Wi-Fi 热点名称与密码：
+    /// SSID = "YD" + 后 4 字节 BLE MAC + "ICM"；
+    /// 密码 = "Yadea@" + 第二字节 +0x82 (mod 256) 后的 Wi-Fi MAC。
+    static func profileFromBLEMAC(_ bleMAC: String) -> YadeaAPProfile? {
+        let normalized = bleMAC.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "-", with: ":")
+        let parts = normalized.split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count == 6 else { return nil }
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(6)
+        for part in parts {
+            let token = part.trimmingCharacters(in: .whitespaces)
+            guard (1...2).contains(token.count), token.allSatisfy(\.isHexDigit),
+                  let value = UInt8(token, radix: 16) else { return nil }
+            bytes.append(value)
+        }
+        var wifiBytes = bytes
+        wifiBytes[1] = wifiBytes[1] &+ 0x82
+        let wifiMAC = wifiBytes.map { String(format: "%02X", $0) }.joined(separator: ":")
+        let suffix = bytes[2...5].map { String(format: "%02X", $0) }.joined()
+        let ssid = "YD\(suffix)ICM"
+        return YadeaAPProfile(ssid: ssid, password: "Yadea@\(wifiMAC)", wifiMAC: wifiMAC)
+    }
+}
+
+struct YadeaAPProfile: Equatable {
+    let ssid: String
+    let password: String
+    let wifiMAC: String
 }
 
 /// 雅迪 0x20 启动响应解析出的显示配置。

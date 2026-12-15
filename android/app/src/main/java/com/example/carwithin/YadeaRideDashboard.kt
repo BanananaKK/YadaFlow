@@ -24,7 +24,7 @@ internal class YadeaRideDashboard(
     private val context: Context,
     private val settings: () -> RideDashboardSettings,
     private val onFix: (Location) -> Unit = {},
-    private val routeCue: () -> RideNavigationCue? = { null },
+    private val guidance: (Long, Boolean) -> RideGuideFrame = { _, _ -> RideGuideFrame() },
     private val batteryReading: () -> BmsReading? = { null },
 ) {
     private val manager = context.getSystemService(LocationManager::class.java)
@@ -55,6 +55,10 @@ internal class YadeaRideDashboard(
     private var peakPower: Int? = null
     private var peakCurrent: Double? = null
     private var peakG: Float? = null
+    private var liveG: Float? = null
+    private val clockFormat = java.text.SimpleDateFormat("HH:mm", java.util.Locale.ROOT)
+    private var clockMinute = -1L
+    private var clockText = "--:--"
     private var meters = 0.0
     private var maximumSpeed = 0f
     private var dialSpeed = 0f
@@ -93,6 +97,7 @@ internal class YadeaRideDashboard(
                 if (closed || fix.elapsedRealtimeNanos <= (latest?.elapsedRealtimeNanos ?: 0L)) return
                 val previous = latest
                 latest = fix
+                liveG = null
                 val coordinate = RideCoordinate(fix.longitude, fix.latitude)
                 val delta = recentTrail.lastOrNull()?.let(coordinate::offset)
                 if (delta == null || hypot(delta.first, delta.second) >= 3.0) {
@@ -106,6 +111,7 @@ internal class YadeaRideDashboard(
                         val seconds = (fix.elapsedRealtimeNanos - previous.elapsedRealtimeNanos) / 1e9f
                         if (seconds in 0.25f..3f) {
                             val g = (fix.speed - previous.speed) / seconds / 9.80665f
+                            liveG = g.takeIf { it in -1.5f..1.5f }
                             if (g in 0f..1.5f) peakG = maxOf(peakG ?: 0f, g)
                         }
                     }
@@ -176,7 +182,19 @@ internal class YadeaRideDashboard(
         targetWidth: Int = RideDashboardRenderer.WIDTH,
         targetHeight: Int = if (instrument) 384 else RideDashboardRenderer.HEIGHT,
         displayArea: OutputDisplayArea = OutputDisplayArea(),
-    ): MirrorSession.FrameSource = MirrorSession.FrameSource { canvas, _, _ ->
+        outputModel: InstrumentModel = InstrumentModel.YADEA,
+    ): MirrorSession.FrameSource {
+        val outputBoot = RideThemeBoot()
+        return MirrorSession.FrameSource { canvas, _, _ ->
+        val profileSettings = settings()
+        if (profileSettings.theme != RideTheme.M_POWER) {
+            val output = if (instrument) RideThemeOutput(outputModel, displayArea.left.toFloat(), displayArea.top.toFloat(),
+                displayArea.contentWidth(targetWidth).toFloat(), displayArea.contentHeight(targetHeight).toFloat())
+                else RideThemeOutput(InstrumentModel.YADEA, 0f, 48f, 800f, 384f)
+            return@FrameSource draw(canvas, themeOutput = output, profileSettings = profileSettings, boot = outputBoot)
+        }
+        outputBoot.reset()
+
         val saved = canvas.save()
         var logicalW = RideDashboardRenderer.WIDTH.toFloat()
         var rightSafe = 0f
@@ -210,9 +228,10 @@ internal class YadeaRideDashboard(
             }
             canvas.translate(0f, -RideDashboardRenderer.INSTRUMENT_TOP)
         }
-        val drawn = draw(canvas, logicalW, rightSafe, dockRightSafe, topLeftClear)
+        val drawn = draw(canvas, logicalW, rightSafe, dockRightSafe, topLeftClear, profileSettings = profileSettings)
         canvas.restoreToCount(saved)
         drawn
+        }
     }
 
     @Synchronized
@@ -222,11 +241,15 @@ internal class YadeaRideDashboard(
         rightSafeInset: Float = 0f,
         dockRightInset: Float = 0f,
         topLeftClearance: Float = 0f,
+        phoneModel: InstrumentModel = InstrumentModel.YADEA,
+        themeOutput: RideThemeOutput? = null,
+        profileSettings: RideDashboardSettings? = null,
+        boot: RideThemeBoot? = null,
     ): Boolean {
         if (closed) return false
         val now = SystemClock.elapsedRealtime()
-        val current = latest?.takeIf { now - it.elapsedRealtimeNanos / 1_000_000 in 0L..5_000L }
-        val config = settings()
+        val current = latest?.takeIf { rideDataFresh(it.elapsedRealtimeNanos / 1_000_000, now) }
+        val config = profileSettings ?: settings()
         val speed = current?.takeIf { it.hasSpeed() && it.speed in 0f..45f }?.speed?.let { gps ->
             (if (trackingSensors) estimator.speed(now, config.fusion.horizonMs) ?: gps else gps) * 3.6f
         }
@@ -258,17 +281,49 @@ internal class YadeaRideDashboard(
         val rangeKm = if (charge != null && chargeUsed >= 3 && bmsTripMeters >= 1000) {
             bmsTripMeters / 1000 * charge / chargeUsed
         } else null
+        val guide = guidance(now, current != null)
+        val wallTime = System.currentTimeMillis()
+        if (wallTime / 60_000L != clockMinute) {
+            clockText = clockFormat.format(java.util.Date(wallTime))
+            clockMinute = wallTime / 60_000L
+        }
         val reading = RideDashboardReading(
             speed, dialSpeed, current?.takeIf { it.hasBearing() }?.bearing,
             current?.accuracy?.roundToInt(),
             current?.takeIf { it.hasAltitude() && it.hasVerticalAccuracy() && it.verticalAccuracyMeters <= 80f }
                 ?.altitude?.roundToInt(),
             batteryPercent, meters / 1000, elapsed, maximumSpeed,
-            if (elapsed > 0) meters * 3.6 / elapsed else 0.0, acceleration.readings(now), routeCue(), bms, nowPlaying.track,
+            if (elapsed > 0) meters * 3.6 / elapsed else 0.0, acceleration.readings(now), guide.cue, bms, nowPlaying.track,
             trail, peakPower, peakCurrent, peakG,
             (bmsWattHours * 1000 / bmsTripMeters).takeIf { bmsTripMeters >= 300 && it.isFinite() && it > 0 },
-            rangeKm,
+            rangeKm, guideMode = guide.mode, liveG = liveG.takeIf { current != null },
+            trackFix = current, clockText = clockText,
+            noticeAgeSeconds = if (guide.mode == RideGuideMode.NOTICE) RideMediaAccessService.noticeAgeSeconds(now) else null,
         )
+        if (config.theme != RideTheme.M_POWER) {
+            canvas.drawColor(android.graphics.Color.BLACK)
+            val region = themeOutput ?: RideThemeOutput(phoneModel, 0f, 0f,
+                phoneModel.profile.width().toFloat(), phoneModel.profile.height().toFloat())
+            val save = canvas.save()
+            try {
+                if (themeOutput == null) {
+                    val scale = minOf(800f / region.width, 480f / region.height)
+                    canvas.translate((800f - region.width * scale) / 2f, (480f - region.height * scale) / 2f)
+                    canvas.scale(scale, scale)
+                    val area = phoneModel.defaultDisplayArea
+                    canvas.translate(area.left.toFloat(), area.top.toFloat())
+                    renderer.drawTheme(canvas, reading, config, config.appearance.isLight(context.resources.configuration),
+                        phoneModel, area.contentWidth(phoneModel.profile.width()).toFloat(),
+                        area.contentHeight(phoneModel.profile.height()).toFloat(), nowMs = now)
+                } else {
+                    canvas.translate(region.left, region.top)
+                    val bootMs = boot?.elapsed(config, speed, now)
+                    renderer.drawTheme(canvas, reading, config, config.appearance.isLight(context.resources.configuration),
+                        region.model, region.width, region.height, bootMs, now)
+                }
+            } finally { canvas.restoreToCount(save) }
+            return true
+        }
         renderer.draw(
             canvas, reading, config, config.appearance.isLight(context.resources.configuration),
             canvasWidth, rightSafeInset, dockRightInset, topLeftClearance,

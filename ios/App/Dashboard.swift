@@ -26,6 +26,8 @@ private extension ANTBMSReading {
 enum DashboardStyle: Int, CaseIterable {
     case mPower = 0
     case minimal = 1
+    case track = 2
+    case navFirst = 3
 
     static let storageKey = "yadeaDashboardStyle"
 
@@ -33,6 +35,8 @@ enum DashboardStyle: Int, CaseIterable {
         switch self {
         case .mPower: return "M Power 运动"
         case .minimal: return "敬请期待"
+        case .track: return "F1"
+        case .navFirst: return "领航"
         }
     }
 
@@ -40,6 +44,8 @@ enum DashboardStyle: Int, CaseIterable {
         switch self {
         case .mPower: return "M Power"
         case .minimal: return "开发中"
+        case .track: return "F1"
+        case .navFirst: return "领航"
         }
     }
 
@@ -47,11 +53,23 @@ enum DashboardStyle: Int, CaseIterable {
         switch self {
         case .mPower: return "骑行导航 · 运动仪表"
         case .minimal: return "更多主题正在开发中"
+        case .track: return "F1 竞速仪表 · 导航与音乐"
+        case .navFirst: return "领航 · 全幅地图与双翼卡片"
         }
     }
 
+    static let selectableCases: [DashboardStyle] = [.mPower, .track, .navFirst]
+
     var isSelectable: Bool {
-        self == .mPower
+        self != .minimal
+    }
+
+    var segmentIndex: Int {
+        Self.selectableCases.firstIndex(of: self) ?? 0
+    }
+
+    static func fromSegmentIndex(_ index: Int) -> DashboardStyle {
+        selectableCases.indices.contains(index) ? selectableCases[index] : .mPower
     }
 
     static var saved: DashboardStyle {
@@ -216,6 +234,144 @@ struct DashboardSideWidgetsConfig: Equatable {
     }
 }
 
+struct TrackParkingState {
+    private(set) var isParked = false
+    private var stoppedSince: TimeInterval?
+
+    mutating func update(now: TimeInterval, speedKmh: Double?, gpsKmh: Double?, movementMeters: Double) -> String? {
+        if isParked {
+            var reasons: [String] = []
+            if let gpsKmh, gpsKmh > 3 { reasons.append("GPS 速度 > 3") }
+            if movementMeters > 10 { reasons.append("8 秒位移 > 10 m") }
+            if let speedKmh, speedKmh > 3 { reasons.append("当前速度 > 3") }
+            guard !reasons.isEmpty else { return nil }
+            isParked = false
+            stoppedSince = nil
+            return "退出停车：" + reasons.joined(separator: "、")
+        }
+
+        guard let speedKmh, speedKmh < 1, gpsKmh.map({ $0 < 2 }) ?? true, movementMeters < 5 else {
+            stoppedSince = nil
+            return nil
+        }
+        let started = stoppedSince ?? now
+        stoppedSince = started
+        guard now - started >= 5 else { return nil }
+        isParked = true
+        return "进入停车：速度 < 1、GPS 速度 < 2 或无读数、8 秒位移 < 5 m，持续 5 秒"
+    }
+}
+
+/// F1 live streaks only. Input is one unrounded Core Location fix, never a rendered frame.
+/// Timestamps are monotonic seconds; speed is km/h, accuracy is m/s, position error is m.
+struct TrackRiseGate {
+    private struct Fix {
+        let time: TimeInterval
+        let speed: Double
+        let accuracy: Double
+    }
+    private var samples: [Fix] = []
+    private var start: Fix?
+    private var positive = 0
+    private var open = false
+    private var changed: TimeInterval = 0
+    private var base = 0.0
+    private var ttl: TimeInterval = 0.46
+
+    mutating func reset() { self = TrackRiseGate() }
+
+    private mutating func close() {
+        open = false
+        base = 0
+        start = nil
+        positive = 0
+    }
+
+    mutating func level(at now: TimeInterval) -> Double {
+        guard let last = samples.last, now.isFinite, now >= last.time - 0.001,
+              now - last.time <= 1.25 else { reset(); return 0 }
+        guard now - last.time <= ttl else { close(); return 0 }
+        let fraction = min(1.0, max(0.0, (now - changed) / (open ? 0.12 : 0.23)))
+        return open ? base + (1 - base) * fraction : base * (1 - fraction)
+    }
+
+    mutating func push(time t: TimeInterval, kmh v: Double, accuracy: Double,
+                       positionError: Double, now: TimeInterval) {
+        guard t.isFinite, now.isFinite, v.isFinite, v >= 0, t >= 0,
+              t <= now + 0.001, now - t <= 0.45,
+              (0...1).contains(accuracy), (0...30).contains(positionError) else {
+            reset()
+            return
+        }
+        let next = Fix(time: t, speed: v, accuracy: accuracy)
+        guard let last = samples.last else { samples = [next]; return }
+        let dt = t - last.time
+        if dt == 0 { return }
+        if dt < 0 { reset(); return }
+        if dt < 0.045 && v > 2 && v >= last.speed - 0.10 { return }
+        let delta = (v - last.speed) / 3.6
+        let instant = delta / dt
+        // Discontinuity, crawl or real deceleration: no fade and no reuse of the old rise.
+        if v <= 2 || dt > 1.25 || abs(delta) > 7 * dt + 0.12 ||
+            instant < -0.22 || v < last.speed - 0.10 {
+            reset()
+            samples = [next]
+            return
+        }
+        if dt > ttl { close(); samples = [last] }
+        ttl = max(0.46, min(1.25, dt * 1.9))
+        while samples.count > 1, let first = samples.first, t - first.time > 0.35 {
+            samples.removeFirst()
+        }
+        let ref = samples.first ?? last
+        let average = (v - ref.speed) / (3.6 * (t - ref.time))
+        let prior = level(at: t)
+        samples.append(next)
+        if !open {
+            guard instant >= 0.85 else { start = nil; positive = 0; return }
+            let origin = start ?? last
+            start = origin
+            positive += 1
+            let gain = (v - origin.speed) / 3.6
+            if positive >= 2, t - origin.time >= 0.18, average >= 0.85,
+               gain >= max(0.21, 1.4 * hypot(accuracy, origin.accuracy)) {
+                base = prior
+                open = true
+                changed = t - min(0.05, dt * 0.5)
+            }
+        } else if instant <= 0.32 || average <= 0.32 {
+            close()
+            base = prior
+            changed = t - min(dt, 0.10)
+        }
+    }
+}
+
+enum TrackDaylight {
+    private static let utcCalendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        return calendar
+    }()
+
+    static func isDaylight(at date: Date, latitude: Double, longitude: Double) -> Bool {
+        // NOAA GML solar position approximation, with the apparent sunrise/sunset horizon.
+        let day = utcCalendar.ordinality(of: .day, in: .year, for: date) ?? 1
+        let yearLength = utcCalendar.range(of: .day, in: .year, for: date)?.count ?? 365
+        let minutes = date.timeIntervalSince(utcCalendar.startOfDay(for: date)) / 60
+        let gamma = 2 * Double.pi / Double(yearLength) * (Double(day - 1) + (minutes / 60 - 12) / 24)
+        let sin1 = sin(gamma), cos1 = cos(gamma)
+        let sin2 = sin(2 * gamma), cos2 = cos(2 * gamma)
+        let equation = 229.18 * (0.000075 + 0.001868 * cos1 - 0.032077 * sin1 - 0.014615 * cos2 - 0.040849 * sin2)
+        let declination = 0.006918 - 0.399912 * cos1 + 0.070257 * sin1 - 0.006758 * cos2 + 0.000907 * sin2
+            - 0.002697 * cos(3 * gamma) + 0.00148 * sin(3 * gamma)
+        let hourAngle = ((minutes + equation + 4 * longitude) / 4 - 180) * .pi / 180
+        let phi = latitude * .pi / 180
+        let cosineOfZenith = sin(phi) * sin(declination) + cos(phi) * cos(declination) * cos(hourAngle)
+        return cosineOfZenith >= cos(90.833 * .pi / 180)
+    }
+}
+
 enum DashboardThemeMode: Int, CaseIterable {
     case auto = 0
     case light = 1
@@ -291,6 +447,24 @@ enum DashboardDialFont: Int, CaseIterable {
             let slant = CGAffineTransform(a: 1, b: 0, c: 0.18, d: 1, tx: 0, ty: 0)
             return UIFont(descriptor: base.fontDescriptor.withMatrix(slant), size: size)
         }
+    }
+}
+
+// A cached frame must not prolong the life of the fix drawn into it.
+enum RideFramePolicy {
+    static let maxAge: TimeInterval = 5
+    static func accepts(_ timestamp: Date, now: Date) -> Bool {
+        (-2...maxAge).contains(now.timeIntervalSince(timestamp))
+    }
+
+    static func deadline(for timestamp: Date?, now: Date) -> Date {
+        min(timestamp ?? now, now).addingTimeInterval(maxAge)
+    }
+
+    static func maySend(until deadline: Date?, now: Date) -> Bool {
+        guard let deadline else { return false }
+        let remaining = deadline.timeIntervalSince(now)
+        return remaining > 0 && remaining <= maxAge
     }
 }
 
@@ -396,12 +570,13 @@ final class DashboardViewController: UIViewController, CLLocationManagerDelegate
         return CGSize(width: instrumentProfile.width, height: instrumentProfile.height)
     }
 
-    private let onFrame: (CGImage) -> Void
+    private let onFrame: (CGImage, Bool, Date) -> Void
     private let closeButtonTitle: String
     private let onStop: () -> Void
     private let onThemeChanged: (DashboardThemeMode) -> Void
     private let onStyleChanged: (DashboardStyle) -> Void
     private let bmsReadingProvider: () -> ANTBMSReading?
+    private let onLog: (String) -> Void
     private let systemIsLightProvider: () -> Bool
     private let frameInterval: TimeInterval
     private let locationManager = CLLocationManager()
@@ -410,7 +585,7 @@ final class DashboardViewController: UIViewController, CLLocationManagerDelegate
     private let styleBadgeLabel = UILabel()
     private let previewCard = UIView()
     private let preview = UIImageView()
-    private let styleControl = UISegmentedControl(items: DashboardStyle.allCases.map(\.title))
+    private let styleControl = UISegmentedControl(items: DashboardStyle.selectableCases.map(\.shortTitle))
     private let themeControl = UISegmentedControl(items: DashboardThemeMode.allCases.map(\.title))
     private static let speedCap25StorageKey = "yadeaDashboardSpeedCap25"
     private static let speedCap25LimitKmh = 25.0
@@ -419,6 +594,38 @@ final class DashboardViewController: UIViewController, CLLocationManagerDelegate
     private var displayMaxSpeedKmh: Double {
         speedCap25Enabled ? min(maxSpeedKmh, Self.speedCap25LimitKmh) : maxSpeedKmh
     }
+    private let navRenderer = AeroNavDashboardRenderer()
+    private let navMotion = YadeaRideMotion()
+    private var navConfig = NavFirstConfig.saved
+    private var navSection: UIView?
+    private let navMapButton = UIButton(type: .system)
+    private let navPresetButton = UIButton(type: .system)
+    private let navSlotAButton = UIButton(type: .system)
+    private let navSlotBButton = UIButton(type: .system)
+    private let navLimitButton = UIButton(type: .system)
+    private var navEnergyWh = 0.0
+    private var navDistanceKm = 0.0
+    private let trackRenderer = TrackDashboardRenderer()
+    private var trackConfig = TrackV4Config.saved
+    private var trackAnimator = TrackAccelAnimator()
+    private var trackRise = TrackRiseGate()
+    private var trackSparklineSamples: [CGFloat] = []
+    private let trackEffectsToggle = UISwitch()
+    private let trackBootModeButton = UIButton(type: .system)
+    private let trackBootPreviewButton = UIButton(type: .system)
+    private let trackPresetControl = UISegmentedControl(items: TrackV4Preset.allCases.map(\.title))
+    private let trackRightModeButton = UIButton(type: .system)
+    private let trackLyricsToggle = UISwitch()
+    private let trackLimitButton = UIButton(type: .system)
+    private let trackResetRecordsButton = UIButton(type: .system)
+    private let trackLeftSlotButtons: [UIButton] = (0..<3).map { _ in UIButton(type: .system) }
+    private let trackBottomSlotButtons: [UIButton] = (0..<4).map { _ in UIButton(type: .system) }
+    private var trackSection: UIView?
+    private var trackParking = TrackParkingState()
+    private var trackRecentLocations: [CLLocation] = []
+    private var trackSolarLocation: CLLocationCoordinate2D?
+    private var didTriggerInitialTrackBoot = false
+    private var currentLiveKmh: Double = 0
     private let dialFontButton = UIButton(type: .system)
     private var dialFontRow: UIView?
     private var dialFontHairline: UIView?
@@ -467,7 +674,7 @@ final class DashboardViewController: UIViewController, CLLocationManagerDelegate
     private var didRequestLocation = false
     private var isLocating = false
     var isUpdatingLocationInBackground: Bool {
-        isLocating && locationManager.allowsBackgroundLocationUpdates
+        !isStopped && isLocating && locationManager.allowsBackgroundLocationUpdates
     }
     private var priorIdleTimerSetting: Bool?
     private var priorBatteryMonitoring = false
@@ -513,8 +720,9 @@ final class DashboardViewController: UIViewController, CLLocationManagerDelegate
          onThemeChanged: @escaping (DashboardThemeMode) -> Void = { _ in },
          onStyleChanged: @escaping (DashboardStyle) -> Void = { _ in },
          bmsReading: @escaping () -> ANTBMSReading? = { nil },
+         onLog: @escaping (String) -> Void = { _ in },
          closeButtonTitle: String = "返回 CarPlay 画面",
-         onFrame: @escaping (CGImage) -> Void,
+         onFrame: @escaping (CGImage, Bool, Date) -> Void,
          onStop: @escaping () -> Void) {
         frameInterval = 1 / Double(max(1, frameRate))
         self.instrumentProfile = instrumentProfile
@@ -522,6 +730,7 @@ final class DashboardViewController: UIViewController, CLLocationManagerDelegate
         self.themeMode = themeMode
         self.systemIsLightProvider = systemIsLight
         bmsReadingProvider = bmsReading
+        self.onLog = onLog
         self.onThemeChanged = onThemeChanged
         self.onStyleChanged = onStyleChanged
         self.onFrame = onFrame
@@ -536,28 +745,73 @@ final class DashboardViewController: UIViewController, CLLocationManagerDelegate
         case .light: isLight = true
         case .dark: isLight = false
         case .auto:
-            isLight = isViewLoaded
-                ? (traitCollection.userInterfaceStyle == .light)
-                : systemIsLightProvider()
+            if (style == .track || style == .navFirst), let coordinate = trackSolarLocation {
+                isLight = TrackDaylight.isDaylight(at: Date(), latitude: coordinate.latitude, longitude: coordinate.longitude)
+            } else {
+                isLight = isViewLoaded
+                    ? (traitCollection.userInterfaceStyle == .light)
+                    : systemIsLightProvider()
+            }
         }
         return isLight ? .light : .dark
     }
 
     func setStyle(_ nextStyle: DashboardStyle, persist: Bool = true, showHUD: Bool = false) {
         let resolved: DashboardStyle = nextStyle.isSelectable ? nextStyle : .mPower
+        let switchedToTrack = (style != resolved && resolved == .track)
+        if style != resolved {
+            resetTrackStreams()
+            trackParking = TrackParkingState()
+            if resolved == .navFirst {
+                navRenderer.startBoot()
+                if isVisible { navMotion.start() }
+            } else if style == .navFirst {
+                navRenderer.stop()
+                navMotion.stop()
+            }
+        }
         style = resolved
         if persist { resolved.save() }
         if showHUD {
             switcherVisibleUntil = ProcessInfo.processInfo.systemUptime + 3.2
         }
+        if switchedToTrack && isVisible {
+            trackRenderer.triggerBootAnimation(mode: trackConfig.bootMode, currentSpeedKmh: currentLiveKmh)
+        }
         if isViewLoaded {
-            styleControl.selectedSegmentIndex = resolved.rawValue
+            styleControl.selectedSegmentIndex = resolved.segmentIndex
             headingLabel.text = "YadaFlow"
             styleBadgeLabel.text = "  \(resolved.title)  "
             updateDynamicSectionsVisibility()
         }
         lastRenderKey = nil
         renderFrame()
+    }
+
+    private func resetTrackStreams() {
+        trackRise.reset()
+        trackRenderer.cancelStreamTest()
+    }
+
+    func notifyInstrumentConnected() {
+        guard !isStopped else { return }
+        resetTrackStreams()
+        // A recovered link needs current guidance, not a second boot sequence.
+        if navigation.destination != nil {
+            lastRenderKey = nil
+            renderFrame()
+            return
+        }
+        didTriggerInitialTrackBoot = true
+        if style == .navFirst {
+            navRenderer.startBoot()
+            lastRenderKey = nil
+        }
+        if style == .track {
+            trackRenderer.triggerBootAnimation(mode: trackConfig.bootMode, currentSpeedKmh: currentLiveKmh)
+            lastRenderKey = nil
+            if isVisible { renderFrame() }
+        }
     }
 
     func cycleStyle(step: Int = 1) {
@@ -655,6 +909,14 @@ final class DashboardViewController: UIViewController, CLLocationManagerDelegate
             }
         }
 
+        mutating func reset() {
+            phase = .ready
+            startTime = 0
+            elapsedSeconds = 0
+            bestSeconds = nil
+            UserDefaults.standard.removeObject(forKey: storageKey)
+        }
+
         var cacheKey: String {
             "\(phase.rawValue)|\(Int((elapsedSeconds * 20).rounded()))|\(Int(((bestSeconds ?? 0) * 100).rounded()))"
         }
@@ -666,7 +928,7 @@ final class DashboardViewController: UIViewController, CLLocationManagerDelegate
 
     private var requestedMediaLibraryAuth = false
 
-    private struct MediaSnapshot {
+    struct MediaSnapshot {
         let title: String
         let artist: String
         let artwork: UIImage?
@@ -692,7 +954,19 @@ final class DashboardViewController: UIViewController, CLLocationManagerDelegate
     }
 
     private func currentMediaSnapshot() -> MediaSnapshot? {
-        guard usesMusicWidget() else { return nil }
+        let needsMedia: Bool
+        if style == .track {
+            switch trackConfig.rightCardMode {
+            case .musicOnly: needsMedia = true
+            case .autoNavFirst: needsMedia = navigation.destination == nil
+            case .navOnly, .pitTelemetry: needsMedia = false
+            }
+        } else {
+            needsMedia = style == .navFirst
+                ? (navConfig.slotA == .music || (instrumentProfile != .fourThreeInch && navConfig.slotB == .music))
+                : usesMusicWidget()
+        }
+        guard needsMedia else { return nil }
         // 避免在缺少媒体库授权或后台未授权状态下访问 systemMusicPlayer 触发系统权限异常
         let status = MPMediaLibrary.authorizationStatus()
         switch status {
@@ -750,11 +1024,17 @@ final class DashboardViewController: UIViewController, CLLocationManagerDelegate
         if let power = bms?.reportedPower {
             let rawKW = Double(power) / 1000.0
             emaPowerKW = emaPowerKW.map { $0 + (rawKW - $0) * alpha } ?? rawKW
+            if speedValid, speedKmh >= 6 {
+                navDistanceKm += speedKmh * dt / 3600
+                navEnergyWh += Double(power) * dt / 3600
+            }
             if speedValid, speedKmh >= 6.0, rawKW > 0.02 {
                 let instWhKm = min(max((rawKW * 1000.0) / speedKmh, 5.0), 120.0)
                 emaWhPerKm = emaWhPerKm + (instWhKm - emaWhPerKm) * min(alpha * 0.25, 0.15)
             }
         } else {
+            navDistanceKm = 0
+            navEnergyWh = 0
             emaPowerKW = nil
         }
         if let rawA = bms?.reportedCurrent {
@@ -800,7 +1080,7 @@ final class DashboardViewController: UIViewController, CLLocationManagerDelegate
     }
 
     @objc private func styleControlChanged() {
-        let next = DashboardStyle(rawValue: styleControl.selectedSegmentIndex) ?? .mPower
+        let next = DashboardStyle.fromSegmentIndex(styleControl.selectedSegmentIndex)
         setStyle(next, persist: true, showHUD: false)
         onStyleChanged(next)
     }
@@ -889,15 +1169,18 @@ final class DashboardViewController: UIViewController, CLLocationManagerDelegate
 
     func updateStatus(_ message: String) {
         guard !isStopped else { return }
-        let formatted = message.contains("车把左右切主题")
-            ? "车把：左右切主题 · 上下切亮暗 · 确认收起选单\n手机：点按预览或下方按钮返回 CarPlay"
-            : message
+        let formatted = message
         projectionStatus = formatted
         statusLabel.text = formatted
     }
 
     @objc private func appDidBecomeActive(_ notification: Notification) {
-        startUpdates()
+        guard isVisible, !isStopped else { return }
+        guard frameTimer != nil else { startUpdates(); return }
+        // A lock/unlock does not recreate the controller or its existing timer.
+        updateLocationAuthorization()
+        lastRenderKey = nil
+        renderFrame()
     }
 
     private func startUpdates() {
@@ -905,6 +1188,14 @@ final class DashboardViewController: UIViewController, CLLocationManagerDelegate
               UIApplication.shared.applicationState == .active else { return }
         if tripStartedAt == nil {
             tripStartedAt = ProcessInfo.processInfo.systemUptime
+        }
+        if style == .navFirst {
+            navMotion.start()
+            if !didTriggerInitialTrackBoot { navRenderer.startBoot() }
+        }
+        if !didTriggerInitialTrackBoot && style == .track {
+            didTriggerInitialTrackBoot = true
+            trackRenderer.triggerBootAnimation(mode: trackConfig.bootMode, currentSpeedKmh: currentLiveKmh)
         }
 
         let timer = Timer(timeInterval: frameInterval, repeats: true) { [weak self] _ in
@@ -921,6 +1212,7 @@ final class DashboardViewController: UIViewController, CLLocationManagerDelegate
     }
 
     private func endUpdates() {
+        guard frameTimer != nil else { return }
         if let priorIdleTimerSetting {
             UIApplication.shared.isIdleTimerDisabled = priorIdleTimerSetting
             self.priorIdleTimerSetting = nil
@@ -929,10 +1221,22 @@ final class DashboardViewController: UIViewController, CLLocationManagerDelegate
         frameTimer?.invalidate()
         frameTimer = nil
         locationManager.stopUpdatingLocation()
+        locationManager.allowsBackgroundLocationUpdates = false
         isLocating = false
         lastFix = nil
         distanceAnchor = nil
         rideTrail.removeAll()
+        trackRecentLocations.removeAll()
+        trackParking = TrackParkingState()
+        trackAnimator.resetSession()
+        resetTrackStreams()
+        navMotion.stop()
+        navRenderer.stop()
+        trackRenderer.stopBootAnimation()
+        didTriggerInitialTrackBoot = false
+        currentLiveKmh = 0
+        trackSparklineSamples.removeAll()
+        trackSolarLocation = nil
         locationIssue = nil
         lastSpeedSample = nil
         smoothedG = 0
@@ -941,26 +1245,44 @@ final class DashboardViewController: UIViewController, CLLocationManagerDelegate
         lastRenderKey = nil
     }
 
-    @objc private func stopProjection() {
+    // Also called by the receiver on remote exit or terminal connection loss.
+    // Invalidate producers before removing the published frame and dismissing.
+    func endProjectionSession() {
         guard !isStopped else { return }
         isStopped = true
         navigationSearch?.cancel()
         navigation.stop()
         endUpdates()
+    }
+
+    @objc private func stopProjection() {
+        guard !isStopped else { return }
+        endProjectionSession()
         onStop()
     }
 
+    private var hasRideAuthorization: Bool {
+        let status = locationManager.authorizationStatus
+        return status == .authorizedAlways || status == .authorizedWhenInUse
+    }
+
+    private func usableFix(at now: Date) -> CLLocation? {
+        guard isLocating, hasRideAuthorization, locationIssue == nil, let fix = lastFix,
+              RideFramePolicy.accepts(fix.timestamp, now: now) else { return nil }
+        return fix
+    }
+
     private var navigationFix: CLLocation? {
-        guard let fix = lastFix, (0...40).contains(fix.horizontalAccuracy),
-              abs(fix.timestamp.timeIntervalSinceNow) <= 8 else { return nil }
+        guard let fix = usableFix(at: Date()), (0...40).contains(fix.horizontalAccuracy) else { return nil }
         return fix
     }
 
     @objc private func openNavigation() {
         guard presentedViewController == nil, navigationSearch == nil else { return }
         do {
-            guard let key = try AmapRideKey.load() else { showNavigationKey(); return }
-            let alert = UIAlertController(title: "高德电动自行车导航", message: nil, preferredStyle: .alert)
+            let useAmap = UserDefaults.standard.bool(forKey: "navigationUseAmap")
+            let key = useAmap ? (try AmapRideKey.load() ?? "") : ""
+            let alert = UIAlertController(title: key.isEmpty ? "Apple 骑行导航" : "高德电动自行车导航", message: key.isEmpty ? "使用 Apple 地图搜索和规划骑行路线，将发送当前位置。部分地区可能没有骑行路线。" : "搜索和规划路线时将向高德发送当前位置。", preferredStyle: .alert)
             alert.addTextField {
                 $0.placeholder = "输入目的地"
                 $0.returnKeyType = .search
@@ -977,7 +1299,12 @@ final class DashboardViewController: UIViewController, CLLocationManagerDelegate
                     self?.renderFrame()
                 })
             }
-            alert.addAction(UIAlertAction(title: "更换高德 Key", style: .default) { [weak self] _ in
+            alert.addAction(UIAlertAction(title: key.isEmpty ? "切换到高德" : "切换到 Apple 地图", style: .default) { [weak self] _ in
+                if key.isEmpty, (try? AmapRideKey.load()) == nil { self?.showNavigationKey(); return }
+                UserDefaults.standard.set(key.isEmpty, forKey: "navigationUseAmap")
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { self?.openNavigation() }
+            })
+            alert.addAction(UIAlertAction(title: "配置高德 Key", style: .default) { [weak self] _ in
                 self?.showNavigationKey()
             })
             present(alert, animated: true)
@@ -1000,6 +1327,7 @@ final class DashboardViewController: UIViewController, CLLocationManagerDelegate
             guard !key.isEmpty else { self?.showNavigationMessage("请粘贴 Web 服务 Key。"); return }
             do {
                 try AmapRideKey.save(key)
+                UserDefaults.standard.set(true, forKey: "navigationUseAmap")
                 self?.navigation.stop()
                 self?.renderFrame()
             } catch {
@@ -1028,7 +1356,7 @@ final class DashboardViewController: UIViewController, CLLocationManagerDelegate
             } catch {
                 guard !Task.isCancelled, let self else { return }
                 self.finishNavigationSearch()
-                self.showNavigationMessage((error as? AmapRideError)?.localizedDescription ?? "无法连接高德，请检查蜂窝数据或网络。")
+                self.showNavigationMessage((error as? AmapRideError)?.localizedDescription ?? "无法连接地图服务，请检查蜂窝数据或网络。")
             }
         }
     }
@@ -1036,7 +1364,7 @@ final class DashboardViewController: UIViewController, CLLocationManagerDelegate
     private func finishNavigationSearch() {
         navigationSearch = nil
         navigationButton.isEnabled = true
-        navigationButton.configuration?.title = "高德骑行导航"
+        navigationButton.configuration?.title = "骑行导航"
     }
 
     private func showNavigationPlaces(_ places: [AmapRidePlace], service: AmapRideService) {
@@ -1049,7 +1377,7 @@ final class DashboardViewController: UIViewController, CLLocationManagerDelegate
                     self.showNavigationMessage("手机定位已过期，请重试。")
                     return
                 }
-                if self.style != .mPower { self.setStyle(.mPower, persist: false) }
+                if !self.style.isSelectable { self.setStyle(.mPower, persist: false) }
                 self.navigation.start(place, from: fix, service: service)
                 self.renderFrame()
             })
@@ -1061,7 +1389,7 @@ final class DashboardViewController: UIViewController, CLLocationManagerDelegate
     }
 
     private func showNavigationMessage(_ message: String) {
-        let alert = UIAlertController(title: "高德骑行导航", message: message, preferredStyle: .alert)
+        let alert = UIAlertController(title: "骑行导航", message: message, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "好", style: .cancel))
         presentNavigationDialog(alert)
     }
@@ -1084,20 +1412,26 @@ final class DashboardViewController: UIViewController, CLLocationManagerDelegate
         guard frameTimer != nil else { return }
         switch locationManager.authorizationStatus {
         case .authorizedAlways, .authorizedWhenInUse:
-            guard !isLocating else { return }
+            guard !isLocating, UIApplication.shared.applicationState == .active else { return }
             isLocating = true
             locationManager.allowsBackgroundLocationUpdates = true
             locationManager.showsBackgroundLocationIndicator = true
             locationManager.startUpdatingLocation()
         case .notDetermined:
-            guard !didRequestLocation else { return }
+            guard !didRequestLocation, UIApplication.shared.applicationState == .active else { return }
             didRequestLocation = true
             locationManager.requestWhenInUseAuthorization()
         case .restricted, .denied:
+            trackRise.reset()
             locationManager.stopUpdatingLocation()
+            locationManager.allowsBackgroundLocationUpdates = false
             isLocating = false
             lastFix = nil
             distanceAnchor = nil
+            trackRecentLocations.removeAll()
+            trackParking = TrackParkingState()
+            trackSolarLocation = nil
+            renderFrame()
         @unknown default:
             break
         }
@@ -1110,31 +1444,58 @@ final class DashboardViewController: UIViewController, CLLocationManagerDelegate
     }
 
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        let receivedAt = Date()
         Task { @MainActor [weak self] in
-            self?.recordLocations(locations)
+            self?.recordLocations(locations, receivedAt: receivedAt)
         }
     }
 
     nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
         Task { @MainActor [weak self] in
-            guard let self, self.frameTimer != nil else { return }
+            guard let self, self.frameTimer != nil, self.isLocating else { return }
+            self.trackRise.reset()
+            self.locationIssue = "GPS 暂不可用"
+            self.distanceAnchor = nil
+            self.lastSpeedSample = nil
             if (error as? CLError)?.code == .denied {
                 self.updateLocationAuthorization()
-            } else {
-                self.locationIssue = "GPS 暂不可用"
             }
+            self.renderFrame()
         }
     }
 
-    private func recordLocations(_ locations: [CLLocation]) {
-        guard frameTimer != nil, isLocating else { return }
+    private func recordLocations(_ locations: [CLLocation], receivedAt: Date) {
+        guard !isStopped, frameTimer != nil, isLocating, hasRideAuthorization else { return }
+        let previous = lastFix?.timestamp
+        let now = Date()
         for location in locations {
-            let age = -location.timestamp.timeIntervalSinceNow
-            guard (-2...5).contains(age), location.horizontalAccuracy >= 0,
+            let age = now.timeIntervalSince(location.timestamp)
+            // Only new fixes count. Repainting a 1 Hz sample at 10 fps must not create acceleration.
+            guard CLLocationCoordinate2DIsValid(location.coordinate) else { continue }
+            if style == .track, trackConfig.performanceMode {
+                let uptime = ProcessInfo.processInfo.systemUptime
+                if trackRenderer.isAnimatingOrTesting(at: uptime) ||
+                    lastFix.map({ $0.timestamp > location.timestamp }) == true {
+                    trackRise.reset()
+                } else if lastFix?.timestamp != location.timestamp {
+                    trackRise.push(time: uptime - age, kmh: location.speed * 3.6,
+                                   accuracy: location.speedAccuracy, positionError: location.horizontalAccuracy,
+                                   now: uptime)
+                }
+            }
+            guard RideFramePolicy.accepts(location.timestamp, now: now),
+                  location.horizontalAccuracy.isFinite, location.horizontalAccuracy >= 0,
                   lastFix.map({ $0.timestamp < location.timestamp }) ?? true else { continue }
             locationIssue = nil
             lastFix = location
-            navigation.update(location)
+            if location.horizontalAccuracy <= 30 {
+                trackRecentLocations.append(location)
+                trackRecentLocations.removeAll { location.timestamp.timeIntervalSince($0.timestamp) > 8 }
+            }
+            if location.horizontalAccuracy <= 500 {
+                trackSolarLocation = location.coordinate
+            }
+            if location.horizontalAccuracy <= 40 { navigation.update(location) }
 
             if location.horizontalAccuracy <= 50,
                location.speed.isFinite, location.speed >= 0,
@@ -1180,9 +1541,20 @@ final class DashboardViewController: UIViewController, CLLocationManagerDelegate
                 }
             }
         }
+        // Publish the newest fix immediately, even if the foreground timer is delayed.
+        if let fix = lastFix, previous != fix.timestamp {
+            let reading = gpsReading(fix)
+            let sample = Int64(fix.timestamp.timeIntervalSince1970 * 1000)
+            let delivery = Int(receivedAt.timeIntervalSince(fix.timestamp) * 1000)
+            let queued = Int(now.timeIntervalSince(receivedAt) * 1000)
+            onLog("[\(style.title)] GPS 样本 \(sample) · \(reading.speed) km/h · 定位回调 \(delivery) ms · 主线程等待 \(queued) ms")
+            renderFrame()
+        } else if UIApplication.shared.applicationState != .active, usableFix(at: now) == nil {
+            renderFrame()
+        }
     }
 
-    private func gpsReading() -> (speed: String, kmh: Double?, status: String, valid: Bool) {
+    private func gpsReading(_ fix: CLLocation?) -> (speed: String, kmh: Double?, status: String, valid: Bool) {
         switch locationManager.authorizationStatus {
         case .notDetermined:
             return ("—", nil, "等待定位权限", false)
@@ -1194,7 +1566,7 @@ final class DashboardViewController: UIViewController, CLLocationManagerDelegate
         if let locationIssue {
             return ("—", nil, locationIssue, false)
         }
-        guard let lastFix, (-2...5).contains(-lastFix.timestamp.timeIntervalSinceNow) else {
+        guard let lastFix = fix else {
             return ("—", nil, "GPS 定位中", false)
         }
         guard lastFix.horizontalAccuracy <= 50 else {
@@ -1215,16 +1587,23 @@ final class DashboardViewController: UIViewController, CLLocationManagerDelegate
     }
 
     private func renderFrame() {
-        guard frameTimer != nil, let tripStartedAt else { return }
+        guard !isStopped, frameTimer != nil, let tripStartedAt else { return }
+        let now = Date()
+        // Take a single snapshot so speed, turn instructions and the map expire together.
+        let lastFix = usableFix(at: now)
+        let navigationFix = lastFix.flatMap { (0...40).contains($0.horizontalAccuracy) ? $0 : nil }
         let nowUptime = ProcessInfo.processInfo.systemUptime
         let showSwitcher = switcherVisibleUntil > nowUptime
-        let rawReading = gpsReading()
+        let gps = gpsReading(lastFix)
+        if style == .navFirst {
+            navMotion.update(gpsSpeedKmh: gps.kmh, fix: lastFix, now: nowUptime)
+        }
         let reading: (speed: String, kmh: Double?, status: String, valid: Bool)
-        if speedCap25Enabled, rawReading.valid, let kmh = rawReading.kmh {
+        if speedCap25Enabled, gps.valid, let kmh = gps.kmh {
             let capped = min(kmh, Self.speedCap25LimitKmh)
-            reading = (String(format: "%.0f", capped), capped, rawReading.status, rawReading.valid)
+            reading = (String(format: "%.0f", capped), capped, gps.status, gps.valid)
         } else {
-            reading = rawReading
+            reading = gps
         }
         let bms = bmsReadingProvider()
         if let power = bms?.reportedPower {
@@ -1253,7 +1632,7 @@ final class DashboardViewController: UIViewController, CLLocationManagerDelegate
             let target = min(Self.scaleMaxSpeed, kmh)
             let previous = needleSpeed ?? target
             let error = target - previous
-            let smoothing = 1 - pow(0.65, frameInterval / 0.1)
+            let smoothing = 1 - pow(0.48, frameInterval / 0.1)
             needleSpeed = abs(error) < 0.2 ? target : previous + error * smoothing
         } else {
             needleSpeed = nil
@@ -1265,35 +1644,149 @@ final class DashboardViewController: UIViewController, CLLocationManagerDelegate
         if navigationButton.configuration?.subtitle != navigationError {
             navigationButton.configuration?.subtitle = navigationError
         }
-        let navigationMap = navigation.isFollowing && navigationFix != nil ? navigation.mapSnapshot : nil
+        let navigationMap = navigation.isFollowing ? navigationFix.flatMap { navigation.mapSnapshot(for: $0) } : nil
         let mapStepKey = navigationMap.map {
             let remBucket = Int(($0.remainingMeters / 5).rounded())
-            let hdgBucket = Int(((lastFix?.course ?? $0.routeHeadingDegrees) / 2).rounded())
+            let course = lastFix.flatMap { (0..<360).contains($0.course) ? $0.course : nil }
+            let hdgBucket = Int(((course ?? $0.routeHeadingDegrees) / 2).rounded())
             return "\(remBucket)|\(hdgBucket)|\($0.secondaryTurn?.symbol ?? "")|\($0.secondaryTurn?.distance ?? "")"
         } ?? "none"
         let navigationKey = "\(guidance.symbol)|\(guidance.title)|\(guidance.distance)|\(guidance.detail)|\(mapStepKey)"
         let phoneBattery = UIDevice.current.batteryLevel >= 0 ? Int((UIDevice.current.batteryLevel * 100).rounded()) : -1
         let headingText = lastFix.flatMap { Self.compassText(course: $0.course) }
         let altitudeText: String? = lastFix.flatMap { fix in
-            fix.verticalAccuracy >= 0 && fix.verticalAccuracy <= 80 ? "\(Int(fix.altitude.rounded()))m" : nil
+            fix.verticalAccuracy >= 0 && fix.verticalAccuracy <= 80 && fix.altitude.isFinite ? "\(Int(fix.altitude.rounded()))m" : nil
         }
         let appearance = activePalette
         let palette = style == .mPower && !appearance.isLight ? Palette.widgetDark : appearance
         let themeKey = palette.isLight ? "L" : "D"
         let bmsKey = bms.map { String($0.dashboardRenderKey) } ?? "none"
         let mediaSnap = currentMediaSnapshot()
-        let liveKmh = needleSpeed ?? 0
+        let liveKmh = (style == .track || style == .navFirst) ? (gps.kmh ?? 0) : (needleSpeed ?? 0)
+        currentLiveKmh = liveKmh
+        var trackAnimSnap: TrackAccelSnapshot?
+        if style == .track || style == .navFirst {
+            trackRecentLocations.removeAll { $0.timestamp.timeIntervalSinceNow < -8 }
+            let movement = zip(trackRecentLocations, trackRecentLocations.dropFirst()).reduce(0.0) { distance, pair in
+                distance + pair.0.distance(from: pair.1)
+            }
+            if let event = trackParking.update(now: nowUptime, speedKmh: gps.kmh, gpsKmh: gps.kmh, movementMeters: movement) {
+                let gpsSpeed = gps.kmh.map { String(format: "%.1f", $0) } ?? "--"
+                let meters = String(format: "%.1f", movement)
+                onLog("[\(style.title)] \(event)；GPS \(gpsSpeed) km/h，位移 \(meters) m")
+            }
+        }
+        if style == .track {
+            let sampleNorm = CGFloat(min(1.0, max(0.0, liveKmh / max(1.0, Double(trackConfig.overspeedThreshold)))))
+            trackSparklineSamples.append(sampleNorm)
+            if trackSparklineSamples.count > 24 {
+                trackSparklineSamples.removeFirst(trackSparklineSamples.count - 24)
+            }
+            trackAnimSnap = trackAnimator.step(
+                speedKmh: liveKmh,
+                uptime: nowUptime,
+                overspeedThreshold: trackConfig.overspeedThreshold,
+                externalBest050: accel50.bestSeconds
+            )
+        }
+        let trackStopped = trackParking.isParked
+        let weakTrackGPS = (lastFix.map { !(0...30).contains($0.horizontalAccuracy) } ?? true)
+        let streamAlpha: CGFloat
+        if style == .track, trackConfig.performanceMode, gps.valid, !weakTrackGPS,
+           !trackStopped, !trackRenderer.isAnimatingOrTesting(at: nowUptime) {
+            streamAlpha = CGFloat(trackRise.level(at: nowUptime))
+        } else {
+            trackRise.reset()
+            streamAlpha = 0
+        }
         updateTelemetryAndAccel(now: ProcessInfo.processInfo.systemUptime, speedKmh: liveKmh, speedValid: reading.valid, bms: bms)
         let accelKey = "\(accel30.cacheKey);\(accel40.cacheKey);\(accel50.cacheKey)"
         let mediaKey = mediaSnap?.cacheKey ?? "none"
-        let renderKey = "\(style.rawValue)|\(themeKey)|\(dialFont.rawValue)|\(speedCap25Enabled ? 1 : 0)|\(sideWidgetsConfig.cacheKey)|\(showSwitcher ? 1 : 0)|\(reading.speed)|\(reading.status)|\(elapsed)|\(distance)|\(needle ?? -1)|\(Int((emaGValue * 100).rounded()))|\(phoneBattery)|\(headingText ?? "")|\(altitudeText ?? "")|\(bmsKey)|\(navigationKey)|\(accelKey)|\(mediaKey)"
-        if renderKey == lastRenderKey { return }
+        var renderKey = "\(style.rawValue)|\(themeKey)|\(dialFont.rawValue)|\(speedCap25Enabled ? 1 : 0)|\(sideWidgetsConfig.cacheKey)|\(showSwitcher ? 1 : 0)|\(reading.speed)|\(reading.status)|\(elapsed)|\(distance)|\(needle ?? -1)|\(Int((emaGValue * 100).rounded()))|\(phoneBattery)|\(headingText ?? "")|\(altitudeText ?? "")|\(bmsKey)|\(navigationKey)|\(accelKey)|\(mediaKey)"
+        if style == .track, let anim = trackAnimSnap {
+            let trackSpeed = gps.kmh ?? 0
+            let temperature = bms?.maximumTemperature ?? -100
+            let current = emaCurrentA ?? bms?.reportedCurrent ?? 0
+            let maneuver = navigationMap?.nextManeuverMeters ?? -1
+            renderKey += "|\(trackStopped)|\(weakTrackGPS)|\(anim.state.rawValue)|\(anim.frameIndex)|\(anim.launchPhase)|\(anim.finishFrame)|\(Int(trackSpeed * 10))|\(Int(temperature.rounded()))|\(Int(current * 10))|\(maneuver)|\(trackConfig.overspeedThreshold)|\(trackConfig.rightCardMode.rawValue)|\(trackConfig.performanceMode ? 1 : 0)|\(trackRenderer.animationRenderToken())"
+        }
+        if style == .navFirst {
+            renderKey += "|\(Int(nowUptime * 10))"
+        }
+        if renderKey == lastRenderKey && (style != .track || (!trackConfig.performanceMode && !trackRenderer.isAnimatingOrTesting())) { return }
 
         let image = renderer.image { context in
             let g = context.cgContext
+            let profile = instrumentProfile
+            if style == .navFirst {
+                let consumption = navDistanceKm >= 0.1 && navEnergyWh > 0 ? navEnergyWh / navDistanceKm : nil
+                let frame = AeroNavDashboardRenderer.Frame(
+                    profile: profile, config: navConfig, light: appearance.isLight, time: nowUptime,
+                    speed: reading.kmh, needle: needleSpeed, actual: gps.kmh,
+                    limit: trackConfig.overspeedThreshold, parked: trackStopped && gps.valid,
+                    fix: navigationFix, cue: guidance, route: navigationMap,
+                    clock: clock, heading: navigationFix == nil ? nil : headingText,
+                    distance: tripMeters / 1000, elapsed: seconds, maximum: displayMaxSpeed,
+                    sprint: accel40.bestSeconds, forwardG: navMotion.forwardG ?? smoothedG,
+                    bms: bms, whPerKm: consumption, media: mediaSnap)
+                navRenderer.draw(in: g, frame: frame)
+                if showSwitcher {
+                    g.saveGState()
+                    let scale = min(outputSize.width / 800, outputSize.height / 480)
+                    g.translateBy(x: (outputSize.width - 800 * scale) / 2, y: (outputSize.height - 480 * scale) / 2)
+                    g.scaleBy(x: scale, y: scale)
+                    drawThemeSwitcherHUD(in: g, palette: appearance.isLight ? .light : .widgetDark)
+                    g.restoreGState()
+                }
+                return
+            }
+            if style == .track, let anim = trackAnimSnap {
+                let range = bms.flatMap { reading -> Double? in
+                    guard let rem = reading.reportedRemaining, let volt = reading.reportedVoltage else { return nil }
+                    return min(max(rem * volt / max(8, emaWhPerKm), 0), 999.9)
+                }
+                let sprint = trackAnimator.bestSprint050 ?? (accel50.phase == .ready ? accel50.bestSeconds : accel50.elapsedSeconds)
+                let frame = TrackDashboardRenderer.Frame(
+                    profile: profile,
+                    config: trackConfig,
+                    anim: anim,
+                    speed: gps.valid ? gps.kmh : nil,
+                    displayedSpeed: reading.valid ? reading.speed : "--",
+                    scale: speedCap25Enabled ? 25 : max(Int(Self.scaleMaxSpeed), trackConfig.overspeedThreshold),
+                    distance: tripMeters / 1000,
+                    elapsed: seconds,
+                    average: average,
+                    maximum: displayMaxSpeed,
+                    sprint050: sprint,
+                    sprint030: accel30.phase == .ready ? accel30.bestSeconds : accel30.elapsedSeconds,
+                    liveG: smoothedG,
+                    peakG: peakG,
+                    whPerKm: emaWhPerKm > 0 ? emaWhPerKm : nil,
+                    battery: bms,
+                    altitudeText: altitudeText,
+                    headingText: headingText,
+                    clockText: clock,
+                    phoneBattery: phoneBattery,
+                    range: range,
+                    powerKW: emaPowerKW,
+                    currentA: emaCurrentA ?? bms?.reportedCurrent,
+                    weakGPS: weakTrackGPS,
+                    guidance: navigation.destination == nil ? nil : guidance,
+                    route: navigationMap,
+                    media: mediaSnap,
+                    mediaLyric: cachedLyric?.line,
+                    stopped: trackStopped,
+                    sparklineSamples: trackSparklineSamples
+                )
+                trackRenderer.draw(in: g, frame: frame, isLight: appearance.isLight, streamAlpha: streamAlpha)
+                if showSwitcher {
+                    drawThemeSwitcherHUD(in: g, palette: appearance.isLight ? .light : .widgetDark)
+                }
+                return
+            }
+
             palette.background.setFill()
             context.fill(CGRect(origin: .zero, size: outputSize))
-            let profile = instrumentProfile
             if profile.isWide {
                 g.scaleBy(x: profile.scale, y: profile.scale)
                 g.translateBy(x: 0, y: -YadeaInstrumentProfile.instrumentTop)
@@ -1535,15 +2028,15 @@ final class DashboardViewController: UIViewController, CLLocationManagerDelegate
             }
         }
 
-        preview.image = image
+        if UIApplication.shared.applicationState == .active { preview.image = image }
         let speedDescription = reading.valid ? "时速 \(reading.speed) 公里" : "暂无速度读数"
-        let navigationDescription = style == .mPower && guidance != .idle
+        let navigationDescription = style.isSelectable && guidance != .idle
             ? "，\(guidance.title) \(guidance.distance) \(guidance.detail)"
             : ""
         preview.accessibilityValue = "\(style.title)，\(reading.status)，\(speedDescription)，行程用时 \(elapsed)，行程距离 \(distance) 公里\(navigationDescription)"
         if let frame = image.cgImage {
             lastRenderKey = renderKey
-            onFrame(frame)
+            onFrame(frame, style == .navFirst, RideFramePolicy.deadline(for: lastFix?.timestamp, now: now))
         }
     }
 
@@ -1716,7 +2209,7 @@ final class DashboardViewController: UIViewController, CLLocationManagerDelegate
         Self.draw("表盘主题切换 · 当前配色：\(modeText)", in: CGRect(x: 116, y: 258, width: 568, height: 22),
                   font: Self.roundedFont(size: 14.5, weight: .bold), color: palette.secondary, alignment: .center)
 
-        let styles = DashboardStyle.allCases
+        let styles = DashboardStyle.selectableCases
         let gap: CGFloat = 14
         let cardW = (568 - CGFloat(styles.count - 1) * gap) / CGFloat(styles.count)
         for (idx, item) in styles.enumerated() {
@@ -1745,7 +2238,7 @@ final class DashboardViewController: UIViewController, CLLocationManagerDelegate
                       color: palette.secondary, alignment: .center)
         }
 
-        Self.draw("车把左右切主题 · 上下切亮暗 · 确认收起 · 返回回 CarPlay",
+        Self.draw("请在手机上切换表盘或调整外观",
                   in: CGRect(x: 116, y: 338, width: 568, height: 18),
                   font: UIFont.systemFont(ofSize: 12, weight: .medium), color: palette.secondary, alignment: .center)
     }
@@ -2353,7 +2846,7 @@ final class DashboardViewController: UIViewController, CLLocationManagerDelegate
                                    font: Self.roundedFont(size: 21, weight: .bold, monospacedDigits: true), color: .white)
                 Self.drawTruncated("等待规划骑行路线", in: CGRect(x: rect.minX + 60, y: rect.minY + 46, width: guidanceWidth, height: 18),
                                    font: Self.roundedFont(size: 12.5, weight: .semibold), color: palette.islandSub)
-                Self.draw("高德待命", in: CGRect(x: rect.minX + 14, y: rect.minY + 89, width: 100, height: 18),
+                Self.draw("导航待命", in: CGRect(x: rect.minX + 14, y: rect.minY + 89, width: 100, height: 18),
                           font: Self.roundedFont(size: 12.5, weight: .semibold), color: palette.secondary)
                 Self.draw(headingText ?? "GPS 就绪", in: CGRect(x: rect.minX + 114, y: rect.minY + 89, width: rect.width - 128, height: 18),
                           font: Self.roundedFont(size: 12.5, weight: .bold), color: palette.cyan, alignment: .right)
@@ -3404,7 +3897,7 @@ final class DashboardViewController: UIViewController, CLLocationManagerDelegate
             let pill = CGRect(x: 182 + extra, y: 333, width: 64, height: 20)
             palette.cyan.withAlphaComponent(palette.isLight ? 0.12 : 0.16).setFill()
             UIBezierPath(roundedRect: pill, cornerRadius: 6).fill()
-            Self.draw("高德待命", in: CGRect(x: pill.minX, y: pill.minY + 2.5, width: pill.width, height: 15),
+            Self.draw("导航待命", in: CGRect(x: pill.minX, y: pill.minY + 2.5, width: pill.width, height: 15),
                       font: Self.roundedFont(size: 11, weight: .semibold),
                       color: palette.cyan, alignment: .center)
         }
@@ -3484,7 +3977,7 @@ final class DashboardViewController: UIViewController, CLLocationManagerDelegate
 
         // MARK: Primary Action (Prominent Filled iOS CTA)
         var navigationStyle = UIButton.Configuration.filled()
-        navigationStyle.title = "高德骑行导航"
+        navigationStyle.title = "骑行导航"
         navigationStyle.image = UIImage(systemName: "location.fill")
         navigationStyle.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
         navigationStyle.imagePadding = 8
@@ -3500,8 +3993,7 @@ final class DashboardViewController: UIViewController, CLLocationManagerDelegate
         navigationButton.addTarget(self, action: #selector(openNavigation), for: .touchUpInside)
 
         // MARK: Segmented & Pop-up Controls
-        styleControl.selectedSegmentIndex = style.rawValue
-        styleControl.setEnabled(false, forSegmentAt: DashboardStyle.minimal.rawValue)
+        styleControl.selectedSegmentIndex = style.segmentIndex
         styleControl.accessibilityLabel = "表盘主题"
         styleControl.addTarget(self, action: #selector(styleControlChanged), for: .valueChanged)
 
@@ -3509,9 +4001,15 @@ final class DashboardViewController: UIViewController, CLLocationManagerDelegate
         themeControl.accessibilityLabel = "表盘外观"
         themeControl.addTarget(self, action: #selector(themeControlChanged), for: .valueChanged)
 
+
         leftModeControl.addTarget(self, action: #selector(leftModeChanged), for: .valueChanged)
         rightModeControl.addTarget(self, action: #selector(rightModeChanged), for: .valueChanged)
 
+        configurePopupButton(trackBootModeButton)
+        configurePopupButton(trackRightModeButton)
+        configurePopupButton(trackLimitButton)
+        trackLeftSlotButtons.forEach(configurePopupButton)
+        trackBottomSlotButtons.forEach(configurePopupButton)
         configurePopupButton(dialFontButton)
         configurePopupButton(presetButton)
         configurePopupButton(leftLargeButton)
@@ -3543,6 +4041,86 @@ final class DashboardViewController: UIViewController, CLLocationManagerDelegate
             dialFontRowView
         ])
         let displaySection = makeSection(title: "表盘设置", card: displayCard)
+
+        trackEffectsToggle.isOn = trackConfig.performanceMode
+        trackEffectsToggle.accessibilityLabel = "流光与动效"
+        trackEffectsToggle.addTarget(self, action: #selector(trackPerformanceModeChanged), for: .valueChanged)
+
+        trackPresetControl.addTarget(self, action: #selector(trackPresetChanged), for: .valueChanged)
+
+        trackLyricsToggle.isOn = trackConfig.showMusicLyrics
+        trackLyricsToggle.addTarget(self, action: #selector(trackLyricsChanged), for: .valueChanged)
+
+        var bootPreviewCfg = UIButton.Configuration.tinted()
+        bootPreviewCfg.title = "预览开机动画"
+        bootPreviewCfg.image = UIImage(systemName: "play.fill")
+        bootPreviewCfg.imagePadding = 5
+        bootPreviewCfg.baseForegroundColor = .systemRed
+        bootPreviewCfg.baseBackgroundColor = .systemRed
+        bootPreviewCfg.cornerStyle = .medium
+        trackBootPreviewButton.configuration = bootPreviewCfg
+        trackBootPreviewButton.addTarget(self, action: #selector(trackBootPreviewTapped), for: .touchUpInside)
+
+        var resetCfg = UIButton.Configuration.tinted()
+        resetCfg.title = "清零 0-50 与峰值 G"
+        resetCfg.image = UIImage(systemName: "arrow.counterclockwise")
+        resetCfg.imagePadding = 6
+        resetCfg.baseForegroundColor = .systemRed
+        resetCfg.baseBackgroundColor = .systemRed
+        resetCfg.cornerStyle = .medium
+        trackResetRecordsButton.configuration = resetCfg
+        trackResetRecordsButton.addTarget(self, action: #selector(trackResetRecordsTapped), for: .touchUpInside)
+
+        let trackLegendLabel = UILabel()
+        trackLegendLabel.text = "布局分区：左侧 L1–L3  |  中央车速  |  右侧主卡  |  底部 B1–B4"
+        trackLegendLabel.font = .preferredFont(forTextStyle: .caption1)
+        trackLegendLabel.textColor = .secondaryLabel
+        trackLegendLabel.textAlignment = .center
+        trackLegendLabel.numberOfLines = 0
+
+        let trackQuickCard = makeGroupedCard(rows: [
+            makeSwitchRow(icon: "bolt.fill", tint: .systemRed, title: "流光与动效", toggle: trackEffectsToggle),
+            makeHairline(),
+            makePopupRow(icon: "sparkles.tv.fill", tint: .systemRed, title: "开机动画", button: trackBootModeButton),
+            makeHairline(),
+            makeSegmentedRow(icon: "wand.and.stars", tint: .systemOrange, title: "一键预设", control: trackPresetControl),
+            makeHairline(),
+            makePopupRow(icon: "rectangle.righthalf.filled", tint: .systemCyan, title: "右侧主卡", button: trackRightModeButton),
+            makeHairline(),
+            makeActionButtonRow(button: trackBootPreviewButton),
+            makeHairline(),
+            makeActionButtonRow(button: trackResetRecordsButton)
+        ])
+
+        let trackMappingCard = makeGroupedCard(rows: [
+            makePopupRow(icon: "1.square.fill", tint: .systemRed, title: "左侧 L1", button: trackLeftSlotButtons[0]),
+            makeHairline(),
+            makePopupRow(icon: "2.square.fill", tint: .systemCyan, title: "左侧 L2", button: trackLeftSlotButtons[1]),
+            makeHairline(),
+            makePopupRow(icon: "3.square.fill", tint: .systemGray, title: "左侧 L3", button: trackLeftSlotButtons[2]),
+            makeHairline(),
+            makeSwitchRow(icon: "music.note.list", tint: .systemPink, title: "右侧音乐显示歌词", toggle: trackLyricsToggle),
+            makeHairline(),
+            makePopupRow(icon: "rectangle.bottomthird.inset.filled", tint: .systemBlue, title: "底部 B1", button: trackBottomSlotButtons[0]),
+            makeHairline(),
+            makePopupRow(icon: "rectangle.bottomthird.inset.filled", tint: .systemBlue, title: "底部 B2", button: trackBottomSlotButtons[1]),
+            makeHairline(),
+            makePopupRow(icon: "rectangle.bottomthird.inset.filled", tint: .systemBlue, title: "底部 B3", button: trackBottomSlotButtons[2]),
+            makeHairline(),
+            makePopupRow(icon: "rectangle.bottomthird.inset.filled", tint: .systemBlue, title: "底部 B4", button: trackBottomSlotButtons[3]),
+            makeHairline(),
+            makePopupRow(icon: "speedometer", tint: .systemRed, title: "超速阈值", button: trackLimitButton)
+        ])
+
+        let trackSettings = UIStackView(arrangedSubviews: [
+            makeSection(title: "F1 快捷控制台", card: trackQuickCard),
+            trackLegendLabel,
+            makeSection(title: "F1 槽位与阈值", card: trackMappingCard)
+        ])
+        trackSettings.axis = .vertical
+        trackSettings.spacing = 10
+        trackSection = trackSettings
+        refreshTrackSettings()
 
         // MARK: Grouped Card 2 — 小组件自定义 (M Power)
         let lLarge = makePopupRow(icon: "square.grid.2x2.fill", tint: .systemBlue, title: "左侧组件", button: leftLargeButton)
@@ -3584,19 +4162,26 @@ final class DashboardViewController: UIViewController, CLLocationManagerDelegate
         statusLabel.adjustsFontForContentSizeCategory = true
         statusLabel.numberOfLines = 0
 
-        var stopStyle = UIButton.Configuration.gray()
+        var stopStyle = UIButton.Configuration.plain()
         stopStyle.title = closeButtonTitle
         stopStyle.image = UIImage(systemName: "arrow.uturn.backward")
         stopStyle.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
         stopStyle.imagePadding = 8
-        stopStyle.cornerStyle = .large
+        stopStyle.cornerStyle = .capsule
         stopStyle.baseForegroundColor = .label
+        stopStyle.background.visualEffect = UIBlurEffect(style: .systemChromeMaterial)
+        stopStyle.background.strokeColor = UIColor.separator.withAlphaComponent(0.45)
+        stopStyle.background.strokeWidth = 0.5
         stopStyle.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
             var out = incoming
             out.font = UIFont.preferredFont(forTextStyle: .headline)
             return out
         }
         stopButton.configuration = stopStyle
+        stopButton.layer.shadowColor = UIColor.black.cgColor
+        stopButton.layer.shadowOpacity = 0.28
+        stopButton.layer.shadowRadius = 14
+        stopButton.layer.shadowOffset = CGSize(width: 0, height: 6)
         stopButton.addTarget(self, action: #selector(stopProjection), for: .touchUpInside)
 
         let stack = UIStackView(arrangedSubviews: [
@@ -3604,9 +4189,10 @@ final class DashboardViewController: UIViewController, CLLocationManagerDelegate
             previewCard,
             navigationButton,
             displaySection,
+            makeNavSection(),
+            trackSettings,
             widgetsSectionStack,
-            statusLabel,
-            stopButton
+            statusLabel
         ])
         stack.axis = .vertical
         stack.spacing = 16
@@ -3617,17 +4203,25 @@ final class DashboardViewController: UIViewController, CLLocationManagerDelegate
 
         let scroll = UIScrollView()
         scroll.alwaysBounceVertical = true
+        scroll.contentInset.bottom = 76
+        scroll.verticalScrollIndicatorInsets.bottom = 76
         scroll.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(scroll)
         scroll.addSubview(stack)
 
+        // Pure floating capsule button directly over the scroll view (no outer bar frame)
+        stopButton.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(stopButton)
+
         let preferredWidth = stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -32)
         preferredWidth.priority = UILayoutPriority(999)
+        let stopPreferredWidth = stopButton.widthAnchor.constraint(equalTo: view.safeAreaLayoutGuide.widthAnchor, constant: -32)
+        stopPreferredWidth.priority = UILayoutPriority(999)
         NSLayoutConstraint.activate([
             scroll.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
             scroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            scroll.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
+            scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             scroll.contentLayoutGuide.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor),
             stack.centerXAnchor.constraint(equalTo: scroll.contentLayoutGuide.centerXAnchor),
             stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 14),
@@ -3636,6 +4230,12 @@ final class DashboardViewController: UIViewController, CLLocationManagerDelegate
             stack.widthAnchor.constraint(lessThanOrEqualToConstant: 560),
             preferredWidth,
             navigationButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 50),
+
+            stopButton.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            stopButton.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -10),
+            stopButton.widthAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.widthAnchor, constant: -32),
+            stopButton.widthAnchor.constraint(lessThanOrEqualToConstant: 560),
+            stopPreferredWidth,
             stopButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 50)
         ])
 
@@ -3727,6 +4327,158 @@ final class DashboardViewController: UIViewController, CLLocationManagerDelegate
             row.heightAnchor.constraint(greaterThanOrEqualToConstant: 48)
         ])
         return row
+    }
+
+    private func makeActionButtonRow(button: UIButton) -> UIView {
+        let container = UIView()
+        button.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(button)
+        NSLayoutConstraint.activate([
+            button.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 14),
+            button.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -14),
+            button.topAnchor.constraint(equalTo: container.topAnchor, constant: 10),
+            button.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -10),
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 40)
+        ])
+        return container
+    }
+
+    private func makeDualActionButtonRow(left: UIButton, right: UIButton) -> UIView {
+        let container = UIView()
+        let pair = UIStackView(arrangedSubviews: [left, right])
+        pair.axis = .horizontal
+        pair.distribution = .fillEqually
+        pair.spacing = 10
+        pair.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(pair)
+        NSLayoutConstraint.activate([
+            pair.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 14),
+            pair.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -14),
+            pair.topAnchor.constraint(equalTo: container.topAnchor, constant: 10),
+            pair.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -10),
+            pair.heightAnchor.constraint(greaterThanOrEqualToConstant: 40)
+        ])
+        return container
+    }
+
+    @objc private func trackPerformanceModeChanged() {
+        resetTrackStreams()
+        trackConfig.performanceMode = trackEffectsToggle.isOn
+        trackConfig.save()
+        lastRenderKey = nil
+        renderFrame()
+    }
+
+    @objc private func trackBootPreviewTapped() {
+        let modeForLog = trackConfig.bootMode == .off ? TrackBootMode.lights.title : trackConfig.bootMode.title
+        trackRenderer.triggerBootAnimation(mode: trackConfig.bootMode, currentSpeedKmh: 0, forceFull: true)
+        onLog("[F1] 手动预览开机动画：\(modeForLog)")
+        lastRenderKey = nil
+        renderFrame()
+    }
+
+    @objc private func trackPresetChanged() {
+        guard let preset = TrackV4Preset(rawValue: trackPresetControl.selectedSegmentIndex) else { return }
+        trackConfig.apply(preset)
+        trackConfig.save()
+        refreshTrackSettings()
+        lastRenderKey = nil
+        renderFrame()
+    }
+
+    @objc private func trackLyricsChanged() {
+        trackConfig.showMusicLyrics = trackLyricsToggle.isOn
+        trackConfig.save()
+        lastRenderKey = nil
+        renderFrame()
+    }
+
+    @objc private func trackResetRecordsTapped() {
+        peakG = 0
+        accel50.reset()
+        trackAnimator.resetRecords()
+        onLog("[赛道] 已清零本趟 0-50 计时成绩与峰值 G 值")
+        lastRenderKey = nil
+        renderFrame()
+    }
+
+    private func refreshTrackSettings() {
+        trackEffectsToggle.isOn = trackConfig.performanceMode
+        trackLyricsToggle.isOn = trackConfig.showMusicLyrics
+        trackPresetControl.selectedSegmentIndex = trackConfig.matchingPreset?.rawValue ?? UISegmentedControl.noSegment
+
+        trackBootModeButton.configuration?.title = trackConfig.bootMode.title
+        trackBootModeButton.menu = UIMenu(children: TrackBootMode.allCases.map { mode in
+            UIAction(title: mode.title, state: mode == trackConfig.bootMode ? .on : .off) { [weak self] _ in
+                guard let self else { return }
+                self.trackConfig.bootMode = mode
+                self.trackConfig.save()
+                self.refreshTrackSettings()
+                if mode != .off {
+                    self.trackRenderer.triggerBootAnimation(mode: mode, currentSpeedKmh: 0, forceFull: true)
+                } else {
+                    self.trackRenderer.stopBootAnimation()
+                }
+                self.lastRenderKey = nil
+                self.renderFrame()
+            }
+        })
+
+        trackRightModeButton.configuration?.title = trackConfig.rightCardMode.title
+        trackRightModeButton.menu = UIMenu(children: TrackRightCardMode.allCases.map { mode in
+            UIAction(title: mode.title, state: mode == trackConfig.rightCardMode ? .on : .off) { [weak self] _ in
+                guard let self else { return }
+                self.trackConfig.rightCardMode = mode
+                self.trackConfig.save()
+                self.refreshTrackSettings()
+                self.lastRenderKey = nil
+                self.renderFrame()
+            }
+        })
+
+        for idx in 0..<3 {
+            let current = trackConfig.leftSlots[idx]
+            let button = trackLeftSlotButtons[idx]
+            button.configuration?.title = current.title
+            button.menu = UIMenu(children: TrackMetricSlot.leftCases.map { slot in
+                UIAction(title: slot.title, state: slot == current ? .on : .off) { [weak self] _ in
+                    guard let self else { return }
+                    self.trackConfig.leftSlots[idx] = slot
+                    self.trackConfig.save()
+                    self.refreshTrackSettings()
+                    self.lastRenderKey = nil
+                    self.renderFrame()
+                }
+            })
+        }
+
+        for idx in 0..<4 {
+            let current = trackConfig.bottomSlots[idx]
+            let button = trackBottomSlotButtons[idx]
+            button.configuration?.title = current.title
+            button.menu = UIMenu(children: TrackMetricSlot.bottomCases.map { slot in
+                UIAction(title: slot.title, state: slot == current ? .on : .off) { [weak self] _ in
+                    guard let self else { return }
+                    self.trackConfig.bottomSlots[idx] = slot
+                    self.trackConfig.save()
+                    self.refreshTrackSettings()
+                    self.lastRenderKey = nil
+                    self.renderFrame()
+                }
+            })
+        }
+
+        trackLimitButton.configuration?.title = "\(trackConfig.overspeedThreshold) km/h"
+        trackLimitButton.menu = UIMenu(children: TrackV4Config.overspeedOptions.map { speed in
+            UIAction(title: "\(speed) km/h", state: speed == trackConfig.overspeedThreshold ? .on : .off) { [weak self] _ in
+                guard let self else { return }
+                self.trackConfig.overspeedThreshold = speed
+                self.trackConfig.save()
+                self.refreshTrackSettings()
+                self.lastRenderKey = nil
+                self.renderFrame()
+            }
+        })
     }
 
     @objc private func speedCap25Changed() {
@@ -3927,10 +4679,73 @@ final class DashboardViewController: UIViewController, CLLocationManagerDelegate
         rightBottomRow?.isHidden = cfg.rightMode != .split
     }
 
+    private func makeNavSection() -> UIView {
+        [navMapButton, navPresetButton, navSlotAButton, navSlotBButton, navLimitButton].forEach(configurePopupButton)
+        let card = makeGroupedCard(rows: [
+            makePopupRow(icon: "map.fill", tint: .systemBlue, title: "导航底图", button: navMapButton),
+            makeHairline(),
+            makePopupRow(icon: "rectangle.3.group", tint: .systemIndigo, title: "组件预设", button: navPresetButton),
+            makeHairline(),
+            makePopupRow(icon: "sidebar.left", tint: .systemTeal, title: "左栏 A", button: navSlotAButton),
+            makeHairline(),
+            makePopupRow(icon: "sidebar.right", tint: .systemTeal, title: "右栏 B", button: navSlotBButton),
+            makeHairline(),
+            makePopupRow(icon: "speedometer", tint: .systemRed, title: "超速阈值", button: navLimitButton)
+        ])
+        let section = makeSection(title: "领航 · 4.3 寸仅显示 A 摘要", card: card)
+        navSection = section
+        return section
+    }
+
+    private func refreshNavSettings() {
+        let modes = NavMapBackgroundMode.allCases
+        let presets = NavWidgetPreset.allCases
+        let kinds = NavWidgetKind.allCases
+        navMapButton.configuration?.title = navConfig.mapBgMode.title
+        navMapButton.menu = buildPopupMenu(items: modes.map(\.title), selectedIndex: modes.firstIndex(of: navConfig.mapBgMode)) { [weak self] i in
+            self?.navConfig.mapBgMode = modes[i]
+            self?.saveNavSettings()
+        }
+        navPresetButton.configuration?.title = navConfig.preset?.rawValue ?? "自定义"
+        navPresetButton.menu = buildPopupMenu(items: presets.map(\.rawValue), selectedIndex: presets.firstIndex { $0 == navConfig.preset }) { [weak self] i in
+            guard let self else { return }
+            (self.navConfig.slotA, self.navConfig.slotB) = presets[i].slots
+            self.saveNavSettings()
+        }
+        for (button, isA) in [(navSlotAButton, true), (navSlotBButton, false)] {
+            let slot = isA ? navConfig.slotA : navConfig.slotB
+            button.configuration?.title = slot.title
+            button.menu = buildPopupMenu(items: kinds.map(\.title), selectedIndex: kinds.firstIndex(of: slot)) { [weak self] i in
+                self?.navConfig.select(kinds[i], forA: isA)
+                self?.saveNavSettings()
+            }
+        }
+        let options = TrackV4Config.overspeedOptions
+        navLimitButton.configuration?.title = "\(trackConfig.overspeedThreshold) km/h"
+        navLimitButton.menu = buildPopupMenu(items: options.map { "\($0) km/h" }, selectedIndex: options.firstIndex(of: trackConfig.overspeedThreshold)) { [weak self] i in
+            guard let self else { return }
+            self.trackConfig.overspeedThreshold = options[i]
+            self.trackConfig.save()
+            self.refreshTrackSettings()
+            self.refreshNavSettings()
+        }
+    }
+
+    private func saveNavSettings() {
+        navConfig.save()
+        refreshNavSettings()
+        lastRenderKey = nil
+        renderFrame()
+    }
+
+
     private func updateDynamicSectionsVisibility() {
         let isMPower = style == .mPower
         dialFontRow?.isHidden = !isMPower
         dialFontHairline?.isHidden = !isMPower
         widgetsSectionStack.isHidden = !isMPower
+        trackSection?.isHidden = style != .track
+        navSection?.isHidden = style != .navFirst
+        if style == .navFirst { refreshNavSettings() }
     }
 }

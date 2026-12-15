@@ -12,7 +12,40 @@ import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import androidx.core.app.NotificationManagerCompat
 
-class RideMediaAccessService : NotificationListenerService()
+class RideMediaAccessService : NotificationListenerService() {
+    override fun onNotificationPosted(sbn: android.service.notification.StatusBarNotification) {
+        if (sbn.packageName != AMAP || !enabled(this)) return
+        val e = sbn.notification.extras
+        val text = listOf("android.title", "android.text", "android.bigText")
+            .mapNotNull { e.getCharSequence(it)?.take(256)?.toString() }.distinct().joinToString(" ")
+        val cue = AmapNotice.parse(text)
+        if (cue != null) latest = Hint(sbn.key, SystemClock.elapsedRealtime(), cue)
+        else if (latest?.key == sbn.key) latest = null
+    }
+
+    override fun onNotificationRemoved(sbn: android.service.notification.StatusBarNotification) {
+        if (latest?.key == sbn.key) latest = null
+    }
+
+    override fun onListenerDisconnected() { latest = null }
+
+    companion object {
+        const val AMAP = "com.autonavi.minimap"
+        private data class Hint(val key: String, val time: Long, val cue: RideNavigationCue)
+        @Volatile private var latest: Hint? = null
+        private fun prefs(c: Context) = c.getSharedPreferences("rideHints", Context.MODE_PRIVATE)
+        fun enabled(c: Context) = prefs(c).getBoolean("amap", false)
+        fun enable(c: Context, value: Boolean) {
+            prefs(c).edit().putBoolean("amap", value).apply()
+            latest = null
+        }
+        internal fun hint(): RideNavigationCue? =
+            latest?.takeIf { rideDataFresh(it.time, SystemClock.elapsedRealtime(), AMAP_NOTICE_TTL_MS) }?.cue
+        internal fun noticeAgeSeconds(now: Long = SystemClock.elapsedRealtime()): Int? =
+            latest?.takeIf { rideDataFresh(it.time, now, AMAP_NOTICE_TTL_MS) }
+                ?.let { ((now - it.time).coerceAtLeast(0L) / 1000L).toInt() }
+    }
+}
 
 internal data class RideTrack(
     val title: String,

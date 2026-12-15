@@ -2,6 +2,7 @@
 "NSLocalNetworkUsageDescription" = "YadaFlow 需要访问本地网络，以接收 CarPlay 音视频，并在你选择时把画面或声音发送给局域网接收设备。";
 "NSLocationWhenInUseUsageDescription" = "定位用于读取 Wi-Fi 名称、计算骑行速度和里程，以及在使用高德骑行导航时搜索附近地点和规划路线。";
 "NSMicrophoneUsageDescription" = "YadaFlow 需要使用麦克风，将 Siri 和通话语音传回 iPhone。";
+"NSCameraUsageDescription" = "用于扫描车型预设的 GitHub 链接二维码。";
 
 
 "NSPhotoLibraryAddUsageDescription" = "仅在你选择保存收款码时，将图片添加到相册，不读取相册内容。";

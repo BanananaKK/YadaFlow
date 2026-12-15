@@ -29,21 +29,29 @@ import androidx.compose.ui.unit.sp
 
 @Composable
 internal fun RideDisplayControls(config: RideDashboardSettings, update: (RideDashboardSettings) -> Unit) {
-    RidePhoneGroup("表盘设置") {
+    RidePhoneGroup(config.theme.label + " 表盘设置") {
+        RideSegmentRow("表盘主题", R.drawable.ic_yada_tiles, Color(0xFF157DED)) {
+            YadaSegments(RideTheme.entries, config.theme, RideTheme::label) { update(config.copy(theme = it)) }
+        }
+        RideHairline()
         RideSegmentRow("外观", R.drawable.ic_yada_appearance, Color(0xFF6366F1)) {
             YadaSegments(RideAppearance.entries, config.appearance, RideAppearance::label) {
                 update(config.copy(appearance = it))
             }
         }
-        RideHairline()
-        RideSegmentRow("测速平滑", R.drawable.ic_yada_dial, Color(0xFF06B6D4)) {
-            YadaSegments(RideSpeedFusion.entries, config.fusion, RideSpeedFusion::label) {
-                update(config.copy(fusion = it))
-            }
-        }
-        RideHairline()
-        RideMenuRow("圆盘字体", R.drawable.ic_yada_type, Color(0xFFA855F7), config.dialFont,
+        if (config.theme == RideTheme.M_POWER) {
+            RideHairline()
+            RideMenuRow("圆盘字体", R.drawable.ic_yada_type, Color(0xFFA855F7), config.dialFont,
             RideDialFont.entries, RideDialFont::label) { update(config.copy(dialFont = it)) }
+        }
+    }
+    if (config.theme == RideTheme.F1) {
+        TrackDisplayControls(config.track) { update(config.copy(track = it)) }
+        return
+    }
+    if (config.theme == RideTheme.NAV) {
+        NavigationDisplayControls(config, update)
+        return
     }
     RidePhoneGroup("小组件自定义") {
         RideMenuRow("一键预设", R.drawable.ic_yada_presets, Color(0xFF0066FF), config.layout,
@@ -61,7 +69,7 @@ internal fun RideDisplayControls(config: RideDashboardSettings, update: (RideDas
 }
 
 @Composable
-private fun RidePhoneGroup(label: String, content: @Composable ColumnScope.() -> Unit) {
+internal fun RidePhoneGroup(label: String, content: @Composable ColumnScope.() -> Unit) {
     val shape = RoundedCornerShape(20.dp)
     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
         Text(label, Modifier.padding(start = 10.dp), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold,
@@ -73,7 +81,7 @@ private fun RidePhoneGroup(label: String, content: @Composable ColumnScope.() ->
 }
 
 @Composable
-private fun RideHairline() {
+internal fun RideHairline() {
     HorizontalDivider(Modifier.padding(start = 16.dp), thickness = 0.5.dp,
         color = MaterialTheme.colorScheme.outlineVariant)
 }
@@ -96,7 +104,7 @@ private fun RideSideControls(side: String, layoutIcon: Int, color: Color, slots:
 }
 
 @Composable
-private fun RideSegmentRow(label: String, icon: Int, color: Color, content: @Composable () -> Unit) {
+internal fun RideSegmentRow(label: String, icon: Int, color: Color, content: @Composable () -> Unit) {
     Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -115,7 +123,7 @@ private fun RideBadge(icon: Int, color: Color) {
 }
 
 @Composable
-private fun <T> RideMenuRow(
+internal fun <T> RideMenuRow(
     title: String, icon: Int, color: Color, selection: T, items: List<T>, label: (T) -> String, update: (T) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -148,5 +156,25 @@ private fun <T> RideMenuRow(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun NavigationDisplayControls(config: RideDashboardSettings, update: (RideDashboardSettings) -> Unit) {
+    val nav = config.nav
+    RidePhoneGroup("领航小组件") {
+        RideMenuRow<NavPreset?>("骑行预设", R.drawable.ic_yada_presets, Color(0xFF1477E9), nav.preset,
+            NavPreset.entries, { it?.label ?: "自定义" }) { it?.let { preset -> update(config.copy(nav = NavConfig(preset.a, preset.b))) } }
+        RideHairline()
+        RideMenuRow("左下组件", R.drawable.ic_yada_left, Color(0xFF167AF0), nav.slotA,
+            NavWidget.entries, NavWidget::label) { update(config.copy(nav = nav.select(it, true))) }
+        RideHairline()
+        RideMenuRow("右侧组件", R.drawable.ic_yada_right, Color(0xFF059B9D), nav.slotB,
+            NavWidget.entries, NavWidget::label) { update(config.copy(nav = nav.select(it, false))) }
+        RideHairline()
+        RideMenuRow("速度提醒", R.drawable.ic_yada_dial, Color(0xFFE68A26), config.track.threshold,
+            (25..90 step 5).toList(), { "$it km/h" }) { update(config.copy(track = config.track.copy(threshold = it))) }
+        Text("高德内置导航显示矢量路线，通知联动只显示转向。4.3 寸仅显示左侧组件摘要。",
+            Modifier.padding(horizontal = 16.dp, vertical = 12.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

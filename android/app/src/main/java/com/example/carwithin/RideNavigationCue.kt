@@ -29,4 +29,5 @@ internal data class RideNavigationCue(
     val remainingMeters: Int? = null,
     val remainingMinutes: Int? = null,
     val following: RideFollowingTurn? = null,
+    val totalMeters: Int? = null,
 )

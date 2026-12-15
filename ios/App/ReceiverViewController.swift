@@ -7,6 +7,9 @@ import PhotosUI
 import ImageIO
 import UniformTypeIdentifiers
 import Security
+#if !targetEnvironment(macCatalyst)
+import VisionKit
+#endif
 
 final class ReceiverViewController: UIViewController, CLLocationManagerDelegate {
     private let receiver = NativeReceiver()
@@ -88,6 +91,478 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private let navStatusDot = UIView()
     private let navStatusLabel = UILabel()
     private let carPlayDashboardHint = UILabel()
+    // MARK: - Home / R4a. These colors are local to the connection tab.
+    enum RideInk {
+        static func rgb(_ value: Int) -> UIColor {
+            UIColor(red: CGFloat((value >> 16) & 255) / 255,
+                    green: CGFloat((value >> 8) & 255) / 255,
+                    blue: CGFloat(value & 255) / 255, alpha: 1)
+        }
+        static func pair(_ light: Int, _ dark: Int) -> UIColor {
+            let day = rgb(light), night = rgb(dark)
+            return UIColor { $0.userInterfaceStyle == .dark ? night : day }
+        }
+        static let background = pair(0xf1f4f8, 0x0a0e15)
+        static let panel = pair(0xffffff, 0x151d29)
+        static let edge = pair(0xdfe6ee, 0x273444)
+        static let ink = pair(0x101a2c, 0xf1f6fc)
+        static let note = pair(0x596980, 0xa2b1c4)
+        static let accent = pair(0x116bd4, 0x56caff)
+        static let selected = pair(0xe7f4ff, 0x14384d)
+        static let unselected = pair(0xf4f7fa, 0x101722)
+        static let screen = rgb(0x0b1017)
+        static let green = pair(0x18815c, 0x75deb5)
+        static let greenFill = pair(0xdeefe9, 0x16372f)
+    }
+
+    private final class RideBand: UIView {
+        override class var layerClass: AnyClass { CAGradientLayer.self }
+        init(marker: Bool) {
+            super.init(frame: .zero)
+            isUserInteractionEnabled = false
+            let colors = marker ? [0x2371f5, 0x21bcde] : [0x195ed5, 0x137cdc, 0x0392ba]
+            let band = layer as! CAGradientLayer
+            band.colors = colors.map { RideInk.rgb($0).cgColor }
+            band.startPoint = CGPoint(x: 0, y: 0.3)
+            band.endPoint = CGPoint(x: 1, y: 0.7)
+            band.cornerRadius = marker ? 1 : 15
+            band.cornerCurve = .continuous
+        }
+        required init?(coder: NSCoder) { return nil }
+    }
+
+    /// A single hit area covers the thumbnail and the selected caption.
+    private final class RideTile: UIControl {
+        let picture = UIImageView()
+        private let caption = UILabel()
+        private let mark = UIImageView(image: UIImage(systemName: "checkmark",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .bold)))
+        private let band = RideBand(marker: true)
+
+        init(style: DashboardStyle) {
+            super.init(frame: .zero)
+            layer.cornerRadius = 11
+            layer.cornerCurve = .continuous
+            isAccessibilityElement = true
+            accessibilityLabel = style.shortTitle
+            caption.text = style.shortTitle
+            caption.adjustsFontForContentSizeCategory = true
+            caption.adjustsFontSizeToFitWidth = true
+            caption.minimumScaleFactor = 0.8
+            caption.textAlignment = .center
+            mark.tintColor = RideInk.accent
+            mark.setContentCompressionResistancePriority(.required, for: .horizontal)
+            let text = UIStackView(arrangedSubviews: [caption, mark])
+            text.alignment = .center
+            text.spacing = 4
+            text.isUserInteractionEnabled = false
+            picture.contentMode = .scaleAspectFit
+            picture.backgroundColor = RideInk.screen
+            picture.clipsToBounds = true
+            picture.layer.cornerRadius = 8
+            picture.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            picture.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+            for item in [picture, text, band] as [UIView] {
+                item.translatesAutoresizingMaskIntoConstraints = false
+                addSubview(item)
+            }
+            NSLayoutConstraint.activate([
+                picture.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 3),
+                picture.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -3),
+                picture.topAnchor.constraint(equalTo: topAnchor, constant: 3),
+                picture.heightAnchor.constraint(equalTo: picture.widthAnchor, multiplier: 0.48),
+                text.topAnchor.constraint(equalTo: picture.bottomAnchor),
+                text.centerXAnchor.constraint(equalTo: centerXAnchor),
+                text.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -6),
+                text.heightAnchor.constraint(greaterThanOrEqualToConstant: 28),
+                text.bottomAnchor.constraint(equalTo: bottomAnchor),
+                band.widthAnchor.constraint(equalToConstant: 44),
+                band.heightAnchor.constraint(equalToConstant: 2),
+                band.centerXAnchor.constraint(equalTo: centerXAnchor),
+                band.bottomAnchor.constraint(equalTo: bottomAnchor)
+            ])
+            displaySelection(false)
+        }
+        required init?(coder: NSCoder) { return nil }
+        override var isHighlighted: Bool {
+            didSet { alpha = isHighlighted ? 0.72 : 1 }
+        }
+        func displaySelection(_ on: Bool) {
+            isSelected = on
+            accessibilityTraits = on ? [.selected, .button] : .button
+            backgroundColor = on ? RideInk.selected : RideInk.unselected
+            caption.textColor = on ? RideInk.accent : RideInk.ink
+            caption.font = UIFontMetrics(forTextStyle: .footnote).scaledFont(
+                for: .systemFont(ofSize: 13, weight: on ? .semibold : .medium), maximumPointSize: 24)
+            mark.isHidden = !on
+            band.isHidden = !on
+        }
+    }
+
+    private let ridePreview = UIImageView()
+    private weak var rideAnimationButton: UIButton?
+    private let rideBootPlayer = DashboardInlineBootPlayer()
+    private var ridePreviewStillImage: UIImage?
+    private let rideSizes = UISegmentedControl(items: ["4.3 寸", "5 寸", "6 寸", "7 寸"])
+    private let rideNight = UIButton(type: .system)
+    private let rideVehicle = UIButton(type: .system)
+    private let rideShortcuts = UIStackView()
+    private weak var rideThemeShortcut: UIButton?
+    private let rideStyleLabel = UILabel()
+    private let rideInches = UILabel()
+    private let rideGrid = UIStackView()
+    private var rideHomeActions: [UIButton] = []
+    private var rideResponsiveRows: [UIStackView] = []
+    private var ridePanels: [UIStackView] = []
+    private var rideToolsRules: [UIView] = []
+    private var rideTiles: [RideTile] = []
+    private var phoneStreetFeedback: String?
+    private var ridePreviewKey = ""
+    private var rideAssetSuffix = ""
+    private let homeStyles: [DashboardStyle] = [.mPower, .navFirst, .track]
+
+    var communityUsesDarkAppearance: Bool {
+        appearanceControl.selectedSegmentIndex == 2 ||
+            (appearanceControl.selectedSegmentIndex == 0 && traitCollection.userInterfaceStyle == .dark)
+    }
+
+    var communitySizeIndex: Int {
+        let index = yadeaSizeControl.selectedSegmentIndex
+        return (0...3).contains(index) ? index : 1
+    }
+
+    func applyCommunityDashboard(_ style: DashboardStyle) {
+        guard homeStyles.contains(style) else { return }
+        yadeaDashboardStyleControl.selectedSegmentIndex = style.segmentIndex
+        yadeaDashboardStyleChanged()
+        refreshRideHome()
+    }
+
+    // The gallery order differs from DashboardStyle.selectableCases. Resolve using the control.
+    private var rideThemeAction: (title: String, symbol: String, makePage: () -> SettingsPageController) {
+        switch DashboardStyle.fromSegmentIndex(yadeaDashboardStyleControl.selectedSegmentIndex) {
+        case .mPower, .minimal: return ("M Power 设置", "speedometer", yadeaSideWidgetsPage)
+        case .navFirst: return ("领航设置", "location", navFirstPage)
+        case .track: return ("F1 设置", "flag.checkered", rideTrackSettingsPage)
+        }
+    }
+
+    private func showHomePage(_ page: SettingsPageController) {
+        revealSettings()
+        embeddedSettings?.popToRootViewController(animated: false)
+        embeddedSettings?.pushViewController(page, animated: true)
+    }
+
+    private var rideBootStyle: DashboardStyle {
+        DashboardStyle.fromSegmentIndex(yadeaDashboardStyleControl.selectedSegmentIndex)
+    }
+
+    private var rideBootAvailable: Bool {
+        (rideBootStyle == .track || rideBootStyle == .navFirst) && selectedTab == 0 &&
+            !running && !waitingForNetwork && !standaloneDashboardRunning
+    }
+
+    private func updateRideBootButton() {
+        let style = rideBootStyle
+        let supported = style == .track || style == .navFirst
+        rideAnimationButton?.isHidden = !supported
+        rideAnimationButton?.isEnabled = rideBootAvailable
+        ridePreview.isUserInteractionEnabled = rideBootAvailable
+        let playing = rideBootPlayer.isPlaying
+        let english = CarWithinLanguage.isEnglish
+        rideAnimationButton?.configuration?.title = playing
+            ? (english ? "Stop" : "停止播放")
+            : (english ? "Play startup" : "播放开机动画")
+        rideAnimationButton?.configuration?.image = UIImage(systemName: playing ? "stop.circle" : "play.circle")
+        ridePreview.accessibilityLabel = playing
+            ? (english ? "Offline dashboard startup demonstration" : "离线开机演示，非实时数据")
+            : style.shortTitle
+        rideStyleLabel.text = playing
+            ? (english ? "Startup demo" : "开机演示")
+            : style.shortTitle
+    }
+
+    private func restoreRideBootStill() {
+        ridePreview.layer.removeAllAnimations()
+        ridePreview.image = ridePreviewStillImage
+        updateRideBootButton()
+    }
+
+    private func stopRideBootPreview() {
+        guard rideBootPlayer.isPlaying else { return }
+        rideBootPlayer.stop()
+        restoreRideBootStill()
+    }
+
+    @objc private func toggleRideBootPreview() {
+        if rideBootPlayer.isPlaying { stopRideBootPreview(); return }
+        guard rideBootAvailable, presentedViewController == nil, ridePreview.window != nil else { return }
+        let style = rideBootStyle
+        let dark = appearanceControl.selectedSegmentIndex == 2 ||
+            (appearanceControl.selectedSegmentIndex == 0 && traitCollection.userInterfaceStyle == .dark)
+        ridePreview.layer.removeAllAnimations()
+        let started = rideBootPlayer.play(style: style, profile: selectedYadeaProfile, isLight: !dark,
+            onFrame: { [weak self] image in
+                guard let self else { return }
+                guard self.rideBootAvailable else { self.stopRideBootPreview(); return }
+                self.ridePreview.image = image
+            }, completion: { [weak self] in self?.restoreRideBootStill() })
+        if started { updateRideBootButton() }
+    }
+
+    private func makeRideHome() -> UIView {
+        func button(_ name: String, _ symbol: String, _ action: @escaping (ReceiverViewController) -> Void) -> UIButton {
+            let b = UIButton(type: .system)
+            var c = UIButton.Configuration.plain()
+            c.title = name
+            c.image = UIImage(systemName: symbol)
+            c.imagePadding = 5
+            b.configuration = c
+            b.addAction(UIAction { [weak self] _ in if let self { action(self) } }, for: .touchUpInside)
+            b.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+            return b
+        }
+        func stack(_ items: [UIView], gap: CGFloat = 0, vertical: Bool = false) -> UIStackView {
+            let v = UIStackView(arrangedSubviews: items)
+            v.axis = vertical ? .vertical : .horizontal
+            v.spacing = gap
+            v.alignment = vertical ? .fill : .center
+            return v
+        }
+        func panel(_ children: [UIView], inset: CGFloat, bottom: CGFloat) -> UIStackView {
+            let card = stack(children, vertical: true)
+            card.isLayoutMarginsRelativeArrangement = true
+            card.directionalLayoutMargins = .init(top: 0, leading: inset, bottom: bottom, trailing: inset)
+            card.backgroundColor = RideInk.panel
+            card.layer.cornerRadius = 19
+            card.layer.cornerCurve = .continuous
+            card.layer.borderWidth = 0.75
+            ridePanels.append(card)
+            return card
+        }
+        func title(_ name: String) -> UILabel {
+            let label = UILabel()
+            label.text = name
+            label.font = .preferredFont(forTextStyle: .headline)
+            label.textColor = RideInk.ink
+            label.adjustsFontForContentSizeCategory = true
+            label.accessibilityTraits = .header
+            return label
+        }
+
+        ridePreview.contentMode = .scaleAspectFit
+        ridePreview.backgroundColor = RideInk.screen
+        ridePreview.layer.cornerRadius = 11
+        ridePreview.clipsToBounds = true
+        ridePreview.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        ridePreview.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        ridePreview.heightAnchor.constraint(equalTo: ridePreview.widthAnchor, multiplier: 0.48).isActive = true
+        ridePreview.isUserInteractionEnabled = true
+        ridePreview.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(toggleRideBootPreview)))
+        rideNight.configuration = .plain()
+        rideNight.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        rideNight.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            let value = self.traitCollection.userInterfaceStyle == .dark ? 1 : 2
+            self.appearanceControl.selectedSegmentIndex = value
+            self.yadeaDashboardThemeControl.selectedSegmentIndex = value
+            self.yadeaDashboardThemeChanged()
+            self.appearanceChanged()
+        }, for: .touchUpInside)
+        let actions = stack([rideNight], gap: 14)
+        let previewHeader = stack([title("仪表预览"), UIView(), actions], gap: 4)
+        rideStyleLabel.font = .preferredFont(forTextStyle: .headline)
+        rideStyleLabel.textColor = RideInk.ink
+        rideStyleLabel.adjustsFontForContentSizeCategory = true
+        rideStyleLabel.adjustsFontSizeToFitWidth = true
+        rideStyleLabel.minimumScaleFactor = 0.75
+        let animation = button(CarWithinLanguage.isEnglish ? "Play startup" : "播放开机动画", "play.circle") {
+            $0.toggleRideBootPreview()
+        }
+        rideAnimationButton = animation
+        animation.setContentCompressionResistancePriority(.required, for: .horizontal)
+        rideInches.font = .preferredFont(forTextStyle: .caption1)
+        rideInches.adjustsFontForContentSizeCategory = true
+        rideInches.textColor = RideInk.note
+        rideInches.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let previewFooter = stack([rideStyleLabel, UIView(), animation, rideInches], gap: 8)
+        previewFooter.heightAnchor.constraint(greaterThanOrEqualToConstant: 42).isActive = true
+        let previewPanel = panel([previewHeader, ridePreview, previewFooter], inset: 11, bottom: 0)
+
+        rideVehicle.configuration = .plain()
+        rideVehicle.contentHorizontalAlignment = .leading
+        rideVehicle.showsMenuAsPrimaryAction = true
+        rideVehicle.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        rideVehicle.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        rideSizes.selectedSegmentTintColor = RideInk.pair(0xffffff, 0x293849)
+        rideSizes.backgroundColor = RideInk.pair(0xedf1f6, 0x0b121c)
+        rideSizes.heightAnchor.constraint(greaterThanOrEqualToConstant: 35).isActive = true
+        rideSizes.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            self.yadeaSizeControl.selectedSegmentIndex = self.rideSizes.selectedSegmentIndex
+            self.yadeaSizeChanged()
+            self.refreshRideHome()
+        }, for: .valueChanged)
+        let update = button("快速更新", "arrow.down.to.line") { $0.showHomePage($0.vehiclePresetsPage()) }
+        update.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let modelHeader = stack([rideVehicle, UIView(), update], gap: 4)
+        let modelPanel = panel([modelHeader, rideSizes], inset: 13, bottom: 10)
+
+        let community = button("社区主题", "square.grid.2x2") { $0.showCommunityThemes() }
+        let themeHeader = stack([title("表盘主题"), UIView(), community], gap: 5)
+        themeHeader.isLayoutMarginsRelativeArrangement = true
+        themeHeader.directionalLayoutMargins = .init(top: 0, leading: 5, bottom: 0, trailing: 4)
+        rideGrid.distribution = .fillEqually
+        rideGrid.spacing = 6
+        for style in homeStyles {
+            let tile = RideTile(style: style)
+            tile.addAction(UIAction { [weak self] _ in
+                self?.applyCommunityDashboard(style)
+            }, for: .touchUpInside)
+            rideGrid.addArrangedSubview(tile)
+            rideTiles.append(tile)
+        }
+        let gallery = panel([themeHeader, rideGrid], inset: 9, bottom: 8)
+        rideResponsiveRows = [previewHeader, previewFooter, modelHeader, themeHeader]
+        rideHomeActions = [rideVehicle, update, rideNight, community, animation]
+        rideShortcuts.distribution = .fillEqually
+        let theme = rideThemeAction
+        let themeButton = button(theme.title, theme.symbol) { owner in
+            owner.showHomePage(owner.rideThemeAction.makePage())
+        }
+        rideThemeShortcut = themeButton
+        let shortcuts = [
+            themeButton,
+            button("BMS", "battery.100") { $0.showHomePage($0.antBMS.settingsPage()) },
+            button("教程", "book") { $0.showHomePage($0.usagePage()) }
+        ]
+        for (index, action) in shortcuts.enumerated() {
+            rideShortcuts.addArrangedSubview(action)
+            if index > 0 {
+                let line = UIView()
+                line.translatesAutoresizingMaskIntoConstraints = false
+                line.backgroundColor = RideInk.edge
+                line.isUserInteractionEnabled = false
+                action.addSubview(line)
+                NSLayoutConstraint.activate([
+                    line.leadingAnchor.constraint(equalTo: action.leadingAnchor),
+                    line.centerYAnchor.constraint(equalTo: action.centerYAnchor),
+                    line.widthAnchor.constraint(equalToConstant: 1),
+                    line.heightAnchor.constraint(equalToConstant: 30)
+                ])
+                rideToolsRules.append(line)
+            }
+        }
+        updateRideHomeTypography()
+        return stack([previewPanel, modelPanel, gallery, rideShortcuts], gap: 10, vertical: true)
+    }
+
+    private func updateRideHomeTypography() {
+        let largeText = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        for row in rideResponsiveRows {
+            row.axis = largeText ? .vertical : .horizontal
+            row.alignment = largeText ? .leading : .center
+            // A horizontal spacer should not become a blank row in accessibility layouts.
+            row.arrangedSubviews[1].isHidden = largeText
+        }
+        rideShortcuts.axis = largeText ? .vertical : .horizontal
+        rideGrid.axis = largeText ? .vertical : .horizontal
+        for rule in rideToolsRules { rule.isHidden = largeText }
+        let metrics = UIFontMetrics(forTextStyle: .subheadline)
+        let shortcuts = rideShortcuts.arrangedSubviews.compactMap { $0 as? UIButton }
+        for button in rideHomeActions + shortcuts {
+            let tool = shortcuts.contains(button)
+            let point: CGFloat = tool ? 13 : 14
+            let font = metrics.scaledFont(for: .systemFont(ofSize: point, weight: .semibold),
+                                          maximumPointSize: 25, compatibleWith: traitCollection)
+            var config = button.configuration ?? .plain()
+            config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+                var attributes = incoming
+                attributes.font = font
+                return attributes
+            }
+            config.baseForegroundColor = tool || button === rideVehicle ? RideInk.ink : RideInk.accent
+            config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(
+                pointSize: min(25, metrics.scaledValue(for: tool ? 19 : 15, compatibleWith: traitCollection)),
+                weight: .medium)
+            config.titleLineBreakMode = .byTruncatingTail
+            config.imagePadding = 5
+            config.contentInsets = .init(top: 4, leading: 0, bottom: 4, trailing: 0)
+            if tool {
+                config.imageColorTransformer = UIConfigurationColorTransformer { _ in RideInk.accent }
+                config.imagePlacement = largeText ? .leading : .top
+            }
+            button.configuration = config
+            button.titleLabel?.numberOfLines = 1
+            button.titleLabel?.adjustsFontSizeToFitWidth = true
+            button.titleLabel?.minimumScaleFactor = 0.8
+        }
+        let sizeFont = UIFontMetrics(forTextStyle: .footnote).scaledFont(
+            for: .systemFont(ofSize: 13, weight: .semibold), maximumPointSize: 15, compatibleWith: traitCollection)
+        for state: UIControl.State in [.normal, .selected, .disabled] {
+            let color = state == .selected ? RideInk.accent : RideInk.note
+            rideSizes.setTitleTextAttributes([.font: sizeFont, .foregroundColor: color], for: state)
+        }
+    }
+
+    private func refreshRideHome() {
+        guard rideTiles.count == homeStyles.count else { return }
+        for panel in ridePanels { panel.layer.borderColor = RideInk.edge.resolvedColor(with: traitCollection).cgColor }
+        rideVehicle.configuration?.title = "车型   \(outputMode == .yadea && importedVehicle == nil ? "雅迪通用" : currentOutputTitle)  ›"
+        rideVehicle.isEnabled = !running && !waitingForNetwork && !standaloneDashboardRunning
+        if !rideBootAvailable { stopRideBootPreview() }
+        updateRideBootButton()
+        let choices = Self.builtInOutputs.map { $0 == .yadea ? "雅迪通用" : $0.title } + vehiclePresets.map { $0.preset.displayName }
+        rideVehicle.menu = UIMenu(children: choices.enumerated().map { index, title in
+            UIAction(title: title, state: index == outputModeControl.selectedSegmentIndex ? .on : .off) { [weak self] _ in
+                guard let self, self.rideVehicle.isEnabled else { return }
+                self.outputModeControl.selectedSegmentIndex = index
+                self.outputModeChanged()
+                self.refreshRideHome()
+            }
+        })
+        rideSizes.isEnabled = rideVehicle.isEnabled && outputMode == .yadea
+        let index = communitySizeIndex
+        rideSizes.selectedSegmentIndex = index
+        rideInches.text = rideSizes.titleForSegment(at: index)
+        let dark = communityUsesDarkAppearance
+        rideNight.configuration?.title = dark ? "日间" : "夜间"
+        rideNight.configuration?.image = UIImage(systemName: dark ? "sun.max" : "moon")
+        let shortcut = rideThemeAction
+        if let button = rideThemeShortcut, var config = button.configuration, config.title != shortcut.title {
+            config.title = shortcut.title
+            config.image = UIImage(systemName: shortcut.symbol)
+            button.configuration = config
+        }
+        let style = DashboardStyle.fromSegmentIndex(yadeaDashboardStyleControl.selectedSegmentIndex)
+        let suffix = ["43", "5", "6", "7"][index] + (dark ? "night" : "day")
+        let key = suffix + style.shortTitle
+        guard ridePreviewKey != key else { return }
+        stopRideBootPreview()
+        ridePreviewKey = key
+        rideStyleLabel.text = style.shortTitle
+        let changedAssets = rideAssetSuffix != suffix
+        rideAssetSuffix = suffix
+        var selectedImage: UIImage?
+        for (i, tile) in rideTiles.enumerated() {
+            if changedAssets {
+                tile.picture.image = DashboardHomeArtwork.image(style: homeStyles[i], index: index, dark: dark)
+            }
+            let selected = homeStyles[i] == style
+            tile.displaySelection(selected)
+            if selected { selectedImage = tile.picture.image }
+        }
+        ridePreviewStillImage = selectedImage
+        // A fixed aspect frame keeps scrolling stable for every profile. Never delay the live dashboard.
+        if ridePreview.window != nil, ridePreview.image != nil, !UIAccessibility.isReduceMotionEnabled {
+            UIView.transition(with: ridePreview, duration: 0.16,
+                              options: [.transitionCrossDissolve, .allowUserInteraction, .beginFromCurrentState],
+                              animations: { [weak self] in self?.ridePreview.image = selectedImage })
+        } else {
+            ridePreview.image = selectedImage
+        }
+    }
+
     private let rideDashboardButton = UIButton(type: .system)
     private let contextBar = UIControl()
     private let contextIcon = UIImageView()
@@ -229,7 +704,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         let profiles = YadeaInstrumentProfile.settingsOrder
         return profiles.indices.contains(index) ? profiles[index] : .fiveInch
     }
-    private let yadeaDashboardStyleControl = ChoiceMenu(items: DashboardStyle.allCases.map(\.title))
+    private let yadeaDashboardStyleControl = ChoiceMenu(items: DashboardStyle.selectableCases.map(\.title))
     private let yadeaDashboardThemeControl = ChoiceMenu(items: DashboardThemeMode.allCases.map(\.title))
     /// 铺满全屏的取景微调：缩放百分比与上下偏移。
     private let yadeaScaleSlider = UISlider()
@@ -332,11 +807,11 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         log(autoConnectSwitch.isOn ? CWL("已开启开机自动连接") : CWL("已关闭开机自动连接"))
     }
 
-    @objc private func openRememberedSettings() { revealSettings() }
+    @objc private func openRememberedSettings() { showHomePage(myVehiclesPage()) }
 
     /// 冷启动后自动开始：只对仪表类输出生效，且每次启动只自动尝试一次。
     private func autoConnectIfNeeded() {
-        guard !didAutoConnect, hasValidWifiPreset else { return }
+        guard !didAutoConnect, !standaloneDashboardRunning, hasValidWifiPreset else { return }
         guard (UserDefaults.standard.object(forKey: "autoConnect") as? Bool) ?? true else { return }
         guard !running, !waitingForNetwork, !finishingSessionLog,
               identity != nil, outputMode.usesInstrumentWiFi else { return }
@@ -370,11 +845,12 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
 
     private func resumePendingYadeaAutoStart() {
         guard pendingYadeaAutoStart, outputMode == .yadea, modeControl.selectedSegmentIndex == 1,
-              !waitingForNetwork, !running, !finishingSessionLog,
+              !standaloneDashboardRunning, !waitingForNetwork, !running, !finishingSessionLog,
               UIApplication.shared.applicationState == .active else { return }
         Task { [weak self] in
             guard let self, await self.readyYadeaWiFiAddress() != nil,
-                  self.pendingYadeaAutoStart, self.outputMode == .yadea, self.modeControl.selectedSegmentIndex == 1,
+                  self.pendingYadeaAutoStart, !self.standaloneDashboardRunning,
+                  self.outputMode == .yadea, self.modeControl.selectedSegmentIndex == 1,
                   UIApplication.shared.applicationState == .active else { return }
             self.waitForLocalNetwork(requireYadeaWiFi: true)
         }
@@ -439,6 +915,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private enum HeadUnitOutput: Int {
         // Persisted in headUnitOutputV2. Append new modes after existing values.
         case browser, carLife, airPlay, tailing, ninebot, zeeho, ninebotSeven, ninebot43, zeehoSEPlus, zeehoAE2, cfmoto5, cfmoto62, yadea
+        case declaredProtocol
         var title: String {
             switch self {
             case .browser: return CWL("浏览器")
@@ -454,6 +931,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             case .cfmoto5: return CWL("春风 5 寸")
             case .cfmoto62: return CWL("春风 6.2 寸")
             case .yadea: return CWL("雅迪仪表")
+            case .declaredProtocol: return CWL("自定义仪表协议")
             }
         }
         var ninebotMode: NinebotOutput.Mode? {
@@ -473,7 +951,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             }
         }
         var cfmoto: Bool { self == .cfmoto5 || self == .cfmoto62 }
-        var usesInstrumentWiFi: Bool { cfmoto || self == .tailing || self == .yadea || zeehoProfile != nil || ninebotMode != nil }
+        var usesInstrumentWiFi: Bool { cfmoto || self == .tailing || self == .yadea || self == .declaredProtocol || zeehoProfile != nil || ninebotMode != nil }
     }
     private var airPlayStreamID: UUID?
     private var airPlayStreamURL: URL?
@@ -502,9 +980,31 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             airPlayRoutePicker.accessibilityTraits.insert(.notEnabled)
         }
     }
-    private let outputModeControl = ChoiceMenu(items: [HeadUnitOutput.yadea.title, CWL("浏览器（网络连接）")])
+    private static let builtInOutputs: [HeadUnitOutput] = [.yadea, .browser]
+    private static let builtInOutputTitles = [HeadUnitOutput.yadea.title, CWL("浏览器（网络连接）")]
+    private let outputModeControl = ChoiceMenu(items: ReceiverViewController.builtInOutputTitles)
     private let homeOutputModeControl = UISegmentedControl(items: [HeadUnitOutput.yadea.title, CWL("浏览器（HTTP）")])
-    private var outputMode: HeadUnitOutput { outputModeControl.selectedSegmentIndex == 1 ? .browser : .yadea }
+    private let vehiclePresetStore = VehiclePresetStore()
+    private var vehiclePresets: [VehiclePresetStore.Entry] = []
+    private let automaticVehiclePresetUpdate = UISwitch()
+    private var vehiclePresetUpdateTask: Task<Void, Never>?
+    private weak var navPresetPicker: UIDocumentPickerViewController?
+    private weak var vehiclePresetPicker: UIDocumentPickerViewController?
+    private let declaredOutputStatus = StatusLabel()
+    private static let selectedVehiclePresetKey = "selectedVehiclePreset"
+    private static let vehiclePresetAutoUpdateKey = "vehiclePresetAutoUpdate"
+    private static let vehiclePresetCheckDatesKey = "vehiclePresetCheckDates"
+
+    private var importedVehicle: VehiclePreset? {
+        let index = outputModeControl.selectedSegmentIndex - Self.builtInOutputs.count
+        return vehiclePresets.indices.contains(index) ? vehiclePresets[index].preset : nil
+    }
+    private var outputMode: HeadUnitOutput {
+        if importedVehicle != nil { return .declaredProtocol }
+        let index = outputModeControl.selectedSegmentIndex
+        return Self.builtInOutputs.indices.contains(index) ? Self.builtInOutputs[index] : .browser
+    }
+    private var currentOutputTitle: String { importedVehicle?.displayName ?? outputMode.title }
     private let carLifeAddressField = UITextField()
     private let carLifeStatus = StatusLabel()
     private func updateCarLifeStatus(_ message: String) {
@@ -534,7 +1034,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private var displayedVideo = false
     private var identity: AccessoryIdentity?
     private var running = false
-    private static let projectURL = URL(string: "https://github.com/jia387912193-commits/YadaFlow")!
+    private static let projectURL = URL(string: "https://github.com/BanananaKK/YadaFlow")!
     private static let authorURL = URL(string: "https://v.douyin.com/Xr4PpN5nPeo/")!
     private var lines: [String] = []
     private var sessionLog: (url: URL, handle: FileHandle)?
@@ -549,10 +1049,16 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        if !running { modeChanged() }
+        applyAppearance()
+        if !running && !waitingForNetwork && !standaloneDashboardRunning {
+            modeChanged()
+        } else {
+            refreshHomeReadinessUI()
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
             self?.autoConnectIfNeeded()
         }
+        scheduleVehiclePresetUpdateCheck()
         #if DEBUG
         if !launchedTransportTest, ProcessInfo.processInfo.arguments.contains("--test-same-device-transport") {
             launchedTransportTest = true
@@ -663,9 +1169,9 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         rememberedBar.isHidden = true
         rememberedBar.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(openRememberedSettings)))
 
-        let section1Header = makeHomeSectionHeader(CWL("本机 CarPlay"))
+        let section1Header = makeHomeSectionHeader("连接详情")
         configureContextBar()
-        carPlayDashboardHint.text = CWL("CarPlay 连接后，点桌面的 YadaFlow 车辆图标打开 M Power 表盘，返回时继续原连接。")
+        carPlayDashboardHint.text = CWL("CarPlay 连接后，点桌面的 YadaFlow 车辆图标打开骑行表盘，返回时继续原连接。")
         carPlayDashboardHint.font = .preferredFont(forTextStyle: .footnote)
         carPlayDashboardHint.adjustsFontForContentSizeCategory = true
         carPlayDashboardHint.textColor = .secondaryLabel
@@ -691,22 +1197,47 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         homeOutputModeControl.heightAnchor.constraint(equalToConstant: 34).isActive = true
         outputCard.addArrangedSubview(homeOutputModeControl)
 
-        let stack = UIStackView(arrangedSubviews: [
-            section1Header,
-            contextBar,
-            carPlayDashboardHint,
-            rideDashboardButton,
-            rememberedBar,
-            startupHint,
-            receiverPicker,
-            section2Header,
-            outputCard
+        let details = UIStackView(arrangedSubviews: [
+            section1Header, contextBar, carPlayDashboardHint, rememberedBar, section2Header, outputCard
         ])
-        stack.setCustomSpacing(8, after: section1Header)
-        stack.setCustomSpacing(8, after: section2Header)
+        details.axis = .vertical
+        details.spacing = 8
+        details.isHidden = true
+        let connectionDisclosure = UIButton(type: .system)
+        var disclosure = UIButton.Configuration.plain()
+        disclosure.title = "更多连接选项"
+        disclosure.baseForegroundColor = RideInk.note
+        disclosure.image = UIImage(systemName: "chevron.down")
+        disclosure.imagePlacement = .trailing
+        disclosure.imagePadding = 6
+        disclosure.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 12, weight: .medium)
+        disclosure.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { input in
+            var result = input
+            result.font = .preferredFont(forTextStyle: .footnote)
+            return result
+        }
+        connectionDisclosure.configuration = disclosure
+        connectionDisclosure.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        connectionDisclosure.addAction(UIAction { [weak details, weak connectionDisclosure] _ in
+            guard let details else { return }
+            details.isHidden.toggle()
+            connectionDisclosure?.configuration?.title = details.isHidden ? "更多连接选项" : "收起连接选项"
+            connectionDisclosure?.configuration?.image = UIImage(systemName: details.isHidden ? "chevron.down" : "chevron.up")
+            if !details.isHidden, !UIAccessibility.isReduceMotionEnabled {
+                details.alpha = 0
+                UIView.animate(withDuration: 0.16) { details.alpha = 1 }
+            }
+        }, for: .touchUpInside)
+        let stack = UIStackView(arrangedSubviews: [
+            makeRideHome(), rideDashboardButton, startupHint, receiverPicker, connectionDisclosure, details
+        ])
         configureSettingsControls()
+        refreshRideHome()
         if #available(iOS 17.0, *) {
             registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _: UITraitCollection) in self.applyAppearance() }
+            registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _: UITraitCollection) in
+                self.updateRideHomeTypography()
+            }
         }
         applyAppearance()
         refreshVideoOutputSummary()
@@ -751,12 +1282,12 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         secureBrowserRow.addArrangedSubview(secureBrowserURLLabel)
         secureBrowserRow.addArrangedSubview(secureBrowserCopyButton)
         secureBrowserRow.spacing = 10; secureBrowserRow.alignment = .center
-        var disclosure = UIButton.Configuration.plain()
-        disclosure.title = CWL("HTTPS（低延迟）")
-        disclosure.imagePlacement = .trailing
-        disclosure.imagePadding = 6
-        disclosure.contentInsets = .zero
-        secureBrowserDisclosure.configuration = disclosure
+        var httpsDisclosureConfig = UIButton.Configuration.plain()
+        httpsDisclosureConfig.title = CWL("HTTPS（低延迟）")
+        httpsDisclosureConfig.imagePlacement = .trailing
+        httpsDisclosureConfig.imagePadding = 6
+        httpsDisclosureConfig.contentInsets = .zero
+        secureBrowserDisclosure.configuration = httpsDisclosureConfig
         secureBrowserDisclosure.contentHorizontalAlignment = .leading
         secureBrowserDisclosure.addTarget(self, action: #selector(toggleHTTPSAddress), for: .touchUpInside)
         browserCard.axis = .vertical
@@ -912,7 +1443,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         logView.isEditable = false; logView.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
         logView.backgroundColor = .secondarySystemBackground; logView.layer.cornerRadius = 12
         logView.heightAnchor.constraint(equalToConstant: 220).isActive = true
-        stack.axis = .vertical; stack.spacing = 16; stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.axis = .vertical; stack.spacing = 3; stack.translatesAutoresizingMaskIntoConstraints = false
         let scroll = connectScroll
         scroll.translatesAutoresizingMaskIntoConstraints = false
         scroll.keyboardDismissMode = .interactive
@@ -923,8 +1454,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         NSLayoutConstraint.activate([
             scroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor), scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 12),
-            stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -16),
+            stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 5),
+            stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -5),
             stack.centerXAnchor.constraint(equalTo: scroll.frameLayoutGuide.centerXAnchor),
             preferredWidth, stack.widthAnchor.constraint(lessThanOrEqualTo: scroll.frameLayoutGuide.widthAnchor, constant: -32),
             stack.widthAnchor.constraint(lessThanOrEqualToConstant: 720)
@@ -997,12 +1528,21 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             self.activeYadeaProfile = YadeaInstrumentProfile.negotiated(width: display.width, height: display.height)
             self.yadeaSizeStatus.text = "仪表协商：\(display.summary) · JPEG"
             self.rideDashboard?.setInstrumentProfile(self.activeYadeaProfile ?? self.selectedYadeaProfile)
+            self.rideDashboard?.notifyInstrumentConnected()
         }
         receiver.onYadeaConnectionLost = { [weak self] in
-            guard let self, self.running, self.outputMode == .yadea,
-                  self.modeControl.selectedSegmentIndex == 1, self.autoConnectSwitch.isOn else { return }
-            self.log(CWL("雅迪控制连接未恢复，结束旧会话并等待仪表 Wi-Fi"))
+            guard let self, self.outputMode == .yadea else { return }
+            if self.standaloneDashboardRunning {
+                self.closeRideDashboard()
+                self.statusLabel.text = CWL("仪表连接已断开，骑行表盘已停止")
+                return
+            }
+            guard self.running, self.modeControl.selectedSegmentIndex == 1 else { return }
+            // Do not turn an unsuccessful first handshake into an automatic restart loop.
+            let retry = self.autoConnectSwitch.isOn && self.activeYadeaProfile != nil
             self.stop()
+            guard retry else { return }
+            self.log(CWL("雅迪控制连接未恢复，结束旧会话并等待仪表 Wi-Fi"))
             self.pendingYadeaAutoStart = true
             self.statusLabel.text = CWL("正在等待雅迪仪表 Wi-Fi…")
             self.scheduleYadeaWiFiRetry()
@@ -1042,6 +1582,10 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         receiver.onTailingState = { [weak self] message in
             guard let self, self.running, self.outputMode == .tailing else { return }
             self.updateTailingStatus(message)
+        }
+        receiver.onDeclaredOutputState = { [weak self] message in
+            guard let self, self.running, self.outputMode == .declaredProtocol else { return }
+            self.declaredOutputStatus.text = message
         }
         receiver.onCarLifeState = { [weak self] message in
             guard let self, self.running, self.outputMode == .carLife else { return }
@@ -1245,6 +1789,11 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     /// Size, frame rate and codec for the next session from the settings, the known head-unit
     /// screen and any lighter level chosen by CWL("自动重启").
     private func planDisplay(for screen: CarScreen?) -> DisplayPlan {
+        if let preset = importedVehicle {
+            let canvas = preset.declaredSourceCanvas
+            let icon = ReceiverConfiguration.iconSizes[max(0, iconSizeControl.selectedSegmentIndex)].widthMM
+            return DisplayPlan(width: canvas.width, height: canvas.height, fps: 30, codec: .h264, iconWidthMM: icon)
+        }
         if outputMode == .yadea {
             let icon = ReceiverConfiguration.iconSizes[max(0, iconSizeControl.selectedSegmentIndex)].widthMM
             // 直接用仪表的可投宽高请求 CarPlay，5 寸为 800×384。
@@ -1355,19 +1904,35 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     }
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
-        if #unavailable(iOS 17.0) { applyAppearance() }
+        if #unavailable(iOS 17.0) {
+            if traitCollection.preferredContentSizeCategory != previousTraitCollection?.preferredContentSizeCategory {
+                updateRideHomeTypography()
+            }
+            applyAppearance()
+        }
     }
     /// Sends the wanted day/night state; the receiver keeps it for the next session too.
     private func applyAppearance() {
         // iOS flips light/dark while taking the app-switcher snapshot; ignore changes off screen.
         guard UIApplication.shared.applicationState != .background else { return }
         let choice = ReceiverConfiguration.Appearance(rawValue: appearanceControl.selectedSegmentIndex) ?? .system
-        let night: Bool
+        let appStyle: UIUserInterfaceStyle
         switch choice {
-        case .system: night = traitCollection.userInterfaceStyle == .dark
-        case .light: night = false
-        case .dark: night = true
+        case .system: appStyle = .unspecified
+        case .light: appStyle = .light
+        case .dark: appStyle = .dark
         }
+        // The brand and status pill live in the parent navigation bar, not the home view.
+        if let window = viewIfLoaded?.window, window.overrideUserInterfaceStyle != appStyle {
+            window.overrideUserInterfaceStyle = appStyle
+        }
+        if let navigation = navigationController, navigation.overrideUserInterfaceStyle != appStyle {
+            navigation.overrideUserInterfaceStyle = appStyle
+            navigation.setNeedsStatusBarAppearanceUpdate()
+        }
+        if overrideUserInterfaceStyle != appStyle { overrideUserInterfaceStyle = appStyle }
+        let night = appStyle == .dark || (appStyle == .unspecified && traitCollection.userInterfaceStyle == .dark)
+        refreshRideHome()
         receiver.setNightMode(night)
         rideDashboard?.refreshSystemAppearance()
     }
@@ -1514,7 +2079,12 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         }
         ninebotCard.isHidden = !showsLocalOutput || outputMode.ninebotMode == nil
         ninebotCardInstructions?.text = ninebotInstructions
-        if !running { updateNinebotStatus("等待启动 CarPlay · 仪表 IP：\(activeNinebotAddressField.text ?? "")") }
+        if !running {
+            updateNinebotStatus("等待启动 CarPlay · 仪表 IP：\(activeNinebotAddressField.text ?? "")")
+            if let preset = importedVehicle {
+                declaredOutputStatus.text = CWL("等待启动 CarPlay · 仪表 IP：{1}", [preset.address])
+            }
+        }
         cfmotoCard.isHidden = !showsLocalOutput || !outputMode.cfmoto
         if !running {
             updateCfmotoStatus("等待启动 CarPlay · 仪表 IP：\(cfmotoAddressField.text?.isEmpty == false ? cfmotoAddressField.text! : "自动取网关")")
@@ -1572,7 +2142,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             let cleanLabel = (nameField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             config.oemIconLabel = (cleanLabel.isEmpty || cleanLabel.lowercased() == "carwithin") ? "YadaFlow" : String(cleanLabel.prefix(12))
         }
-        let source = outputMode != .browser ? outputMode.title
+        let source = outputMode != .browser ? currentOutputTitle
             : followsCarScreen ? (screen.map { CWL("车机屏幕 {1}", [String(describing: $0.title)]) } ?? CWL("尚无车机屏幕，用固定分辨率")) : CWL("固定尺寸")
         log(CWL("画面计划：{1}×{2} @ {3} FPS {4}（{5}{6}）", [String(describing: plan.width), String(describing: plan.height), String(describing: plan.fps), String(describing: plan.codec.displayName), String(describing: source), String(describing: lightLevel > 0 ? CWL("，减轻档 {1}", [String(describing: lightLevel)]) : "")]))
         config.browserAudio = soundOutput == .browser && config.videoOutputPort != nil && outputMode == .browser
@@ -1601,6 +2171,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             config.ninebotAddress = (activeNinebotAddressField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             config.ninebotMode = mode
         }
+        if outputMode == .declaredProtocol { config.declaredProtocolOutput = importedVehicle }
         if outputMode.usesInstrumentWiFi {
             let screen = view.window?.screen ?? UIScreen.main
             let orientation = view.window?.windowScene?.interfaceOrientation
@@ -1903,11 +2474,10 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
                 identity = try AccessoryIdentityStore.loadFromBundle()
                 log(CWL("已从内置资源载入 MFi 身份，ECDSA 自检通过"))
             }
-            startButton.isEnabled = true
             statusLabel.text = CWL("可以开始连接")
         } catch {
             identity = nil
-            statusLabel.text = CWL("尚未导入有效的 MFi 身份"); startButton.isEnabled = false
+            statusLabel.text = CWL("尚未导入有效的 MFi 身份")
             log(CWL("请通过 Documents/IdentityImport 导入 certificate.p7b、leaf.cer 和 private.x963。错误：{1}", [String(describing: error.localizedDescription)]))
             if importing { saveIdentityImportResult("failure: \(error.localizedDescription)") }
         }
@@ -1946,7 +2516,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         let dashboard = DashboardViewController(
             frameRate: 10,
             instrumentProfile: outputMode == .yadea ? (activeYadeaProfile ?? selectedYadeaProfile) : .fiveInch,
-            style: DashboardStyle(rawValue: yadeaDashboardStyleControl.selectedSegmentIndex) ?? .saved,
+            style: DashboardStyle.fromSegmentIndex(yadeaDashboardStyleControl.selectedSegmentIndex),
             themeMode: DashboardThemeMode(rawValue: yadeaDashboardThemeControl.selectedSegmentIndex) ?? .saved,
             systemIsLight: { [weak self] in
                 (self?.traitCollection.userInterfaceStyle ?? .dark) != .dark
@@ -1955,11 +2525,12 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
                 self?.yadeaDashboardThemeControl.selectedSegmentIndex = mode.rawValue
             },
             onStyleChanged: { [weak self] style in
-                self?.yadeaDashboardStyleControl.selectedSegmentIndex = style.rawValue
+                self?.yadeaDashboardStyleControl.selectedSegmentIndex = style.segmentIndex
             },
             bmsReading: { [weak self] in self?.antBMS.freshReading },
-            onFrame: { [weak self] image in
-                self?.receiver.displayYadeaDashboard(image)
+            onLog: { [weak self] in self?.log($0) },
+            onFrame: { [weak self] image, nativeLayout, deadline in
+                self?.receiver.displayYadeaDashboard(image, nativeLayout: nativeLayout, validUntil: deadline)
             },
             onStop: { [weak self] in
                 self?.closeRideDashboard()
@@ -1967,7 +2538,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         )
         rideDashboard = dashboard
         dashboard.modalPresentationStyle = .fullScreen
-        dashboard.updateStatus("车把左右切主题 · 上下切亮暗 · 确认呼出/收起选单 · 点按预览或返回键回 CarPlay")
+        dashboard.updateStatus("点按手机预览或下方按钮返回 CarPlay")
         present(dashboard, animated: true)
     }
 
@@ -2003,7 +2574,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             guard let port = browserPort else { return }
             receiver.startBrowserDashboardOnly(port: port, securePort: secureBrowserPort)
         } else {
-            showDashboardStartError(CWL("请为 M Power 表盘选择雅迪仪表或浏览器输出。"))
+            showDashboardStartError(CWL("请为骑行表盘选择雅迪仪表或浏览器输出。"))
             return
         }
         standaloneDashboardRunning = true
@@ -2011,7 +2582,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         let dashboard = DashboardViewController(
             frameRate: 10,
             instrumentProfile: outputMode == .yadea ? (activeYadeaProfile ?? selectedYadeaProfile) : .fiveInch,
-            style: DashboardStyle(rawValue: yadeaDashboardStyleControl.selectedSegmentIndex) ?? .saved,
+            style: DashboardStyle.fromSegmentIndex(yadeaDashboardStyleControl.selectedSegmentIndex),
             themeMode: DashboardThemeMode(rawValue: yadeaDashboardThemeControl.selectedSegmentIndex) ?? .saved,
             systemIsLight: { [weak self] in
                 (self?.traitCollection.userInterfaceStyle ?? .dark) != .dark
@@ -2020,15 +2591,16 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
                 self?.yadeaDashboardThemeControl.selectedSegmentIndex = mode.rawValue
             },
             onStyleChanged: { [weak self] style in
-                self?.yadeaDashboardStyleControl.selectedSegmentIndex = style.rawValue
+                self?.yadeaDashboardStyleControl.selectedSegmentIndex = style.segmentIndex
             },
             bmsReading: { [weak self] in self?.antBMS.freshReading },
-            closeButtonTitle: CWL("退出 M Power 表盘"),
-            onFrame: { [weak self] image in
+            onLog: { [weak self] in self?.log($0) },
+            closeButtonTitle: CWL("退出骑行表盘"),
+            onFrame: { [weak self] image, nativeLayout, deadline in
                 if usesBrowser {
                     self?.receiver.displayBrowserDashboard(image)
                 } else {
-                    self?.receiver.displayYadeaDashboard(image)
+                    self?.receiver.displayYadeaDashboard(image, nativeLayout: nativeLayout, validUntil: deadline)
                 }
             },
             onStop: { [weak self] in
@@ -2037,7 +2609,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         )
         rideDashboard = dashboard
         dashboard.modalPresentationStyle = .fullScreen
-        dashboard.updateStatus(usesBrowser ? (browserURL ?? "") : "M Power 骑行表盘运行中 · 点按预览或返回退出")
+        dashboard.updateStatus(usesBrowser ? (browserURL ?? "") : "骑行表盘运行中 · 点按预览或返回退出")
         present(dashboard, animated: true)
     }
 
@@ -2047,6 +2619,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
 
     private func closeRideDashboard(completion: (() -> Void)? = nil) {
         guard let rideDashboard else { return }
+        rideDashboard.endProjectionSession()
         receiver.displayYadeaDashboard(nil)
         if standaloneDashboardRunning {
             standaloneDashboardRunning = false
@@ -2065,21 +2638,15 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             closeRideDashboard()
             return
         }
-        if running || waitingForNetwork {
-            yadeaBluetooth.stop()
-            pendingYadeaAutoStart = false
-            stop()
-            return
-        }
         pendingYadeaAutoStart = false
-        let readiness = currentHomeReadinessState()
-        switch readiness {
+        switch currentHomeReadinessState() {
         case .needsWifiPreset:
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             presentWiFiPresetSheet()
         case .ready:
             toggleReceiver()
         case .connecting, .running:
+            yadeaBluetooth.stop()
             stop()
         }
     }
@@ -2140,7 +2707,6 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             view.endEditing(true); running = true; modeControl.isEnabled = false; setEditing(false)
             receiverPicker.isEnabled = false; receiverBrowser.stop()
             UIApplication.shared.isIdleTimerDisabled = true
-            startButton.setTitle(CWL("停止 iPad 连接"), for: .normal)
             log(CWL("正在请求把本机 CarPlay 投送到 {1}（{2}:{3}）", [String(describing: target.name), String(describing: target.address), String(describing: target.port)]))
             sameDevice.start(configuration: config, identity: identity, expectsLocalControl: false)
             return
@@ -2156,7 +2722,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
                         if let currentSSID = network?.ssid, !currentSSID.isEmpty, currentSSID != configuredSSID {
                             let alert = UIAlertController(
                                 title: CWL("Wi-Fi 预设与当前网络不一致"),
-                                message: "手机当前连接的是「\(currentSSID)」，但 Wi-Fi 预设选的是「\(configuredSSID)」。直接启动会导致 iPhone 断开当前 Wi-Fi。\n\n请先在「Wi-Fi 与网络 / Wi-Fi 预设」中选择「\(currentSSID)」并填写准确密码。",
+                                message: "手机当前连接的是「\(currentSSID)」，但 Wi-Fi 预设选的是「\(configuredSSID)」。直接启动会导致 iPhone 断开当前 Wi-Fi。\n\n请先在「设置 › 我的车辆」中选择「\(currentSSID)」并填写准确密码。",
                                 preferredStyle: .alert
                             )
                             alert.addAction(UIAlertAction(title: CWL("去选择 Wi-Fi 预设"), style: .default) { [weak self] _ in
@@ -2199,8 +2765,6 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             if keepAliveSwitch.isOn { keepAlive.start() }
             view.endEditing(true)
             running = true; modeControl.isEnabled = false; setEditing(false)
-            startButton.setTitle(CWL("停止 CarPlay"), for: .normal)
-            startButton.configuration?.image = UIImage(systemName: "stop.fill")
             statusLabel.text = CWL("正在启动本机 CarPlay…")
             UIApplication.shared.isIdleTimerDisabled = true
             let startupID = UUID()
@@ -2235,8 +2799,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         sessionHasVehicleButton = CarPlayInfo.vehicleButtonSize(in: config) != nil
         if keepAliveSwitch.isOn { keepAlive.start() }
         view.endEditing(true)
-        running = true; modeControl.isEnabled = false; setEditing(false); startButton.setTitle(CWL("停止接收"), for: .normal)
-        startButton.configuration?.image = UIImage(systemName: "stop.fill")
+        running = true; modeControl.isEnabled = false; setEditing(false)
         UIApplication.shared.isIdleTimerDisabled = true; statusLabel.text = CWL("正在启动接收服务…")
         receiver.onListening = { [weak self] port in
             guard let self, self.running else { return }
@@ -2279,7 +2842,6 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         waitingForNetwork = true
         modeControl.isEnabled = false
         setEditing(false)
-        startButton.setTitle(CWL("取消连接"), for: .normal)
         statusLabel.text = requireYadeaWiFi ? CWL("正在等待雅迪仪表 Wi-Fi…") : CWL("正在等待 Wi-Fi 分配 IP 地址…")
         networkStartupTask?.cancel()
         networkStartupTask = Task { [weak self] in
@@ -2310,7 +2872,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
                 }
                 candidate = address
             }
-            guard let self else { return }
+            guard !Task.isCancelled, let self, self.waitingForNetwork else { return }
             self.stop()
             self.statusLabel.text = requireYadeaWiFi
                 ? CWL("仪表 Wi-Fi 就绪后将继续自动连接。首次使用请手动启动一次。")
@@ -2395,6 +2957,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         modeChanged()
         statusLabel.text = identity == nil ? CWL("需要导入 MFi 身份") : CWL("已停止")
         log(CWL("CarPlay 接收已停止"))
+        scheduleVehiclePresetUpdateCheck()
     }
 
     private func clearStartupHint() {
@@ -2478,6 +3041,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         if isViewLoaded { refreshHomeReadinessUI() }
     }
     @objc private func willResignActive() {
+        stopRideBootPreview()
         guard running else { return }
         // Normally already running; retry if foreground activation failed.
         if keepAliveSwitch.isOn { keepAlive.start() }
@@ -2492,6 +3056,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         pictureInPicture.awaitAutomaticStart()
     }
     @objc private func becameActive() {
+        // Restore system appearance even when idle after a background trait change.
+        applyAppearance()
         refreshNetworkAddresses()
         if pendingYadeaAutoStart {
             yadeaBluetooth.reconnect()
@@ -2695,16 +3261,16 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         skippedLocalVideo = false
     }
     @objc private func foregrounded() {
+        scheduleVehiclePresetUpdateCheck()
         refreshNetworkAddresses()
+        guard !standaloneDashboardRunning else { return }
         guard running else {
             if !waitingForNetwork { modeChanged() }
             return
         }
-        // Light/dark changes were ignored while off screen; send the current state once.
-        DispatchQueue.main.async { [weak self] in self?.applyAppearance() }
     }
     @objc private func backgrounded() {
-        if outputMode == .yadea { didAutoConnect = false }
+        if outputMode == .yadea, !standaloneDashboardRunning { didAutoConnect = false }
         yadeaBluetooth.stop()
         receiverBrowser.stop()
         guard running else { return }
@@ -2837,12 +3403,21 @@ extension ReceiverViewController {
         pictureInPictureTiming.addTarget(self, action: #selector(pictureInPictureTimingChanged), for: .valueChanged)
         keepAliveSwitch.isOn = defaults.object(forKey: "backgroundKeepAlive") as? Bool ?? true
         keepAliveSwitch.addTarget(self, action: #selector(keepAliveChanged), for: .valueChanged)
-        let savedOutput = defaults.object(forKey: "headUnitOutputV2") as? Int
-        outputModeControl.selectedSegmentIndex = savedOutput == HeadUnitOutput.browser.rawValue ? 1 : 0
-        homeOutputModeControl.selectedSegmentIndex = outputModeControl.selectedSegmentIndex
+        automaticVehiclePresetUpdate.isOn = defaults.object(forKey: Self.vehiclePresetAutoUpdateKey) as? Bool ?? true
+        automaticVehiclePresetUpdate.addTarget(self, action: #selector(vehiclePresetUpdateSwitchChanged), for: .valueChanged)
+        reloadVehiclePresets()
+        if let presetID = defaults.string(forKey: Self.selectedVehiclePresetKey) {
+            outputModeControl.selectedSegmentIndex = vehiclePresets.firstIndex { $0.id == presetID }
+                .map { Self.builtInOutputs.count + $0 } ?? 1
+        } else {
+            let savedOutput = defaults.object(forKey: "headUnitOutputV2") as? Int
+            outputModeControl.selectedSegmentIndex = savedOutput == HeadUnitOutput.browser.rawValue ? 1 : 0
+        }
+        refreshHomeOutputSelection()
         homeOutputModeControl.addTarget(self, action: #selector(homeOutputModeChanged), for: .valueChanged)
         outputModeControl.addTarget(self, action: #selector(outputModeChanged), for: .valueChanged)
-        defaults.set(outputMode.rawValue, forKey: "headUnitOutputV2")
+        defaults.set(importedVehicle == nil ? outputMode.rawValue : HeadUnitOutput.browser.rawValue,
+                     forKey: "headUnitOutputV2")
         for (field, key) in [(zeehoAddressField, "zeehoAddress"), (zeehoSEPlusAddressField, "zeehoSEPlusAddress")] {
             field.text = defaults.string(forKey: key) ?? "192.168.0.1"
             field.keyboardType = .decimalPad
@@ -2911,19 +3486,24 @@ extension ReceiverViewController {
     }
 
     @objc private func homeOutputModeChanged() {
-        outputModeControl.selectedSegmentIndex = homeOutputModeControl.selectedSegmentIndex
+        let index = homeOutputModeControl.selectedSegmentIndex
+        guard Self.builtInOutputs.indices.contains(index) else { return }
+        outputModeControl.selectedSegmentIndex = index
         outputModeChanged()
     }
 
     @objc private func outputModeChanged() {
-        homeOutputModeControl.selectedSegmentIndex = outputModeControl.selectedSegmentIndex
+        refreshHomeOutputSelection()
         saveHeadUnitOutput()
         setEditing(!running && !waitingForNetwork)
         reloadVisibleSettings()
     }
 
     @objc private func saveHeadUnitOutput() {
-        UserDefaults.standard.set(outputMode.rawValue, forKey: "headUnitOutputV2")
+        let defaults = UserDefaults.standard
+        defaults.set(importedVehicle?.id, forKey: Self.selectedVehiclePresetKey)
+        defaults.set(importedVehicle == nil ? outputMode.rawValue : HeadUnitOutput.browser.rawValue,
+                     forKey: "headUnitOutputV2")
         UserDefaults.standard.set(carLifeAddressField.text ?? "", forKey: "carLifeAddress")
         UserDefaults.standard.set(zeehoAddressField.text ?? "", forKey: "zeehoAddress")
         UserDefaults.standard.set(zeehoSEPlusAddressField.text ?? "", forKey: "zeehoSEPlusAddress")
@@ -2937,6 +3517,296 @@ extension ReceiverViewController {
         UserDefaults.standard.set(tailingAddressField.text ?? "", forKey: "tailingAddress")
         refreshVideoOutputSummary()
     }
+
+    // MARK: - 车型预设
+
+    private var canEditVehiclePresets: Bool { !running && !waitingForNetwork && !standaloneDashboardRunning }
+
+    private func refreshHomeOutputSelection() {
+        if let preset = importedVehicle {
+            if homeOutputModeControl.numberOfSegments == Self.builtInOutputs.count {
+                homeOutputModeControl.insertSegment(withTitle: preset.displayName,
+                                                    at: Self.builtInOutputs.count, animated: false)
+            } else {
+                homeOutputModeControl.setTitle(preset.displayName, forSegmentAt: Self.builtInOutputs.count)
+            }
+            homeOutputModeControl.selectedSegmentIndex = Self.builtInOutputs.count
+        } else {
+            if homeOutputModeControl.numberOfSegments > Self.builtInOutputs.count {
+                homeOutputModeControl.removeSegment(at: Self.builtInOutputs.count, animated: false)
+            }
+            homeOutputModeControl.selectedSegmentIndex = outputModeControl.selectedSegmentIndex
+        }
+    }
+
+    private func reloadVehiclePresets() {
+        let selected = importedVehicle?.id
+        do {
+            vehiclePresets = try vehiclePresetStore.load()
+        } catch {
+            log("车型预设读取失败：\(error.localizedDescription)")
+        }
+        let builtInCount = Self.builtInOutputs.count
+        outputModeControl.replaceItems(Self.builtInOutputTitles + vehiclePresets.map(\.preset.displayName))
+        var groups: [ChoiceMenu.Group] = []
+        var packageIndexes: [String: Int] = [:]
+        for (index, entry) in vehiclePresets.enumerated() {
+            let menuIndex = builtInCount + index
+            if let title = entry.groupName {
+                let groupKey = (entry.source?.lowercased() ?? "") + "#" + entry.assetID
+                if let groupIndex = packageIndexes[groupKey] {
+                    let group = groups[groupIndex]
+                    groups[groupIndex] = .init(title: group.title, indices: group.indices + [menuIndex])
+                } else {
+                    packageIndexes[groupKey] = groups.count
+                    groups.append(.init(title: title, indices: [menuIndex]))
+                }
+            } else {
+                groups.append(.init(title: "", indices: [menuIndex]))
+            }
+        }
+        outputModeControl.leadingGroups = groups
+        if let selected {
+            outputModeControl.selectedSegmentIndex = vehiclePresets.firstIndex(where: { $0.id == selected })
+                .map { Self.builtInOutputs.count + $0 } ?? 1
+        }
+    }
+
+    private func vehiclePresetsPage() -> SettingsPageController {
+        page(CWL("快速更新")) { [unowned self] in
+            guard canEditVehiclePresets else {
+                return [SettingsSection(footer: CWL("停止连接后可以管理车型预设。"), [])]
+            }
+            var actions: [SettingsRow] = [
+                .control(CWL("自动更新车型预设"), automaticVehiclePresetUpdate),
+                .action(CWL("从文件导入"), icon: ("folder", .systemBlue)) { [weak self] in
+                    guard let self else { return }
+                    let type = UTType(importedAs: "com.xmz28.carwithin.vehicle-preset", conformingTo: .json)
+                    let picker = UIDocumentPickerViewController(forOpeningContentTypes: [type], asCopy: true)
+                    picker.delegate = self
+                    self.vehiclePresetPicker = picker
+                    (self.settingsNavigation?.topViewController ?? self).present(picker, animated: true)
+                },
+                .action(CWL("输入 GitHub 链接"), icon: ("link", .systemBlue)) { [weak self] in
+                    self?.promptForVehiclePresetLink()
+                }
+            ]
+            #if !targetEnvironment(macCatalyst)
+            if DataScannerViewController.isSupported {
+                actions.append(.action(CWL("扫描预设二维码"), icon: ("qrcode.viewfinder", .systemBlue)) { [weak self] in
+                    self?.scanVehiclePresetLink()
+                })
+            }
+            #endif
+            let rows: [SettingsRow] = vehiclePresets.map { entry in
+                var row = SettingsRow.action(entry.preset.displayName) { [weak self] in
+                    self?.manageVehiclePreset(entry)
+                }
+                row.subtitle = {
+                    [entry.groupName, "v\(entry.preset.revision)", entry.source ?? CWL("本地文件")]
+                        .compactMap { $0 }.joined(separator: " · ")
+                }
+                row.onDelete = { [weak self] in self?.deleteVehiclePreset(entry.id) }
+                return row
+            }
+            return [SettingsSection(actions), SettingsSection(CWL("已导入车型"), rows)]
+        }
+    }
+
+    private func manageVehiclePreset(_ entry: VehiclePresetStore.Entry) {
+        let prompt = UIAlertController(title: entry.preset.displayName,
+                                       message: entry.source ?? CWL("本地文件"), preferredStyle: .alert)
+        if let source = entry.source {
+            prompt.addAction(UIAlertAction(title: CWL("检查预设更新"), style: .default) { [weak self] _ in
+                self?.downloadVehiclePreset(source, updating: entry)
+            })
+        }
+        prompt.addAction(UIAlertAction(title: CWL("取消"), style: .cancel))
+        (settingsNavigation?.topViewController ?? self).present(prompt, animated: true)
+    }
+
+    private func deleteVehiclePreset(_ id: String) {
+        guard canEditVehiclePresets else { return }
+        do {
+            try vehiclePresetStore.remove(id)
+            reloadVehiclePresets()
+            outputModeChanged()
+        } catch { alert(CWL("删除失败"), error.localizedDescription) }
+    }
+
+    private func importVehiclePresetFile(_ url: URL) {
+        guard canEditVehiclePresets else { return }
+        let access = url.startAccessingSecurityScopedResource()
+        defer { if access { url.stopAccessingSecurityScopedResource() } }
+        do {
+            guard url.pathExtension.lowercased() == "cwprofile" else { throw VehiclePreset.Failure.invalid }
+            let handle = try FileHandle(forReadingFrom: url)
+            defer { try? handle.close() }
+            let data = try handle.read(upToCount: VehiclePreset.maximumBytes + 1) ?? Data()
+            confirmVehiclePreset(try VehiclePresetPackage.decode(data), source: nil)
+        } catch { alert(CWL("无法导入"), error.localizedDescription) }
+    }
+
+    private func promptForVehiclePresetLink() {
+        let prompt = UIAlertController(title: CWL("输入 GitHub 链接"), message: nil, preferredStyle: .alert)
+        prompt.addTextField { $0.placeholder = "github.com/owner/repo"; $0.keyboardType = .URL; $0.autocapitalizationType = .none }
+        prompt.addAction(UIAlertAction(title: CWL("继续"), style: .default) { [weak self, weak prompt] _ in
+            if let link = prompt?.textFields?.first?.text { self?.downloadVehiclePreset(link) }
+        })
+        prompt.addAction(UIAlertAction(title: CWL("取消"), style: .cancel))
+        (settingsNavigation?.topViewController ?? self).present(prompt, animated: true)
+    }
+
+    #if !targetEnvironment(macCatalyst)
+    private func scanVehiclePresetLink() {
+        Task { @MainActor [weak self] in
+            let granted = await AVCaptureDevice.requestAccess(for: .video)
+            guard let self, self.canEditVehiclePresets else { return }
+            guard granted, DataScannerViewController.isAvailable else {
+                self.alert(CWL("相机不可用"), CWL("可以直接输入 GitHub 链接。"))
+                return
+            }
+            let scanner = VehiclePresetQRScanner(onLink: { [weak self] in
+                self?.downloadVehiclePreset($0)
+            }, onUnavailable: { [weak self] in
+                self?.alert(CWL("相机不可用"), CWL("可以直接输入 GitHub 链接。"))
+            })
+            (self.settingsNavigation?.topViewController ?? self).present(UINavigationController(rootViewController: scanner), animated: true)
+        }
+    }
+    #endif
+
+    private func downloadVehiclePreset(_ link: String, updating entry: VehiclePresetStore.Entry? = nil) {
+        Task { @MainActor [weak self] in
+            do {
+                let candidates = try await VehiclePresetDownload.candidates(link, matching: entry?.assetID)
+                guard let self, self.canEditVehiclePresets else { return }
+                guard let first = candidates.first else {
+                    self.alert(CWL("无法下载预设"), CWL("该仓库的正式发布中没有可用的车型预设。"))
+                    return
+                }
+                if candidates.count == 1 {
+                    self.downloadVehiclePreset(first, updating: entry)
+                } else {
+                    let picker = UIAlertController(title: CWL("选择车型预设"), message: nil, preferredStyle: .alert)
+                    for candidate in candidates {
+                        picker.addAction(UIAlertAction(title: candidate.asset.name, style: .default) { [weak self] _ in
+                            self?.downloadVehiclePreset(candidate)
+                        })
+                    }
+                    picker.addAction(UIAlertAction(title: CWL("取消"), style: .cancel))
+                    (self.settingsNavigation?.topViewController ?? self).present(picker, animated: true)
+                }
+            } catch { self?.alert(CWL("无法下载预设"), error.localizedDescription) }
+        }
+    }
+
+    private func downloadVehiclePreset(_ candidate: VehiclePresetDownload.Candidate, updating entry: VehiclePresetStore.Entry? = nil) {
+        Task { @MainActor [weak self] in
+            do {
+                let package = try await VehiclePresetDownload.download(candidate)
+                guard let self, self.canEditVehiclePresets else { return }
+                if let entry {
+                    guard let next = package.profiles.first(where: { $0.id == entry.id }) else {
+                        throw VehiclePreset.Failure.incompatible
+                    }
+                    if next.revision <= entry.preset.revision {
+                        self.alert(CWL("车型预设"), CWL("当前预设已是最新版本。"))
+                        return
+                    }
+                }
+                self.confirmVehiclePreset(package, source: candidate.source, updating: entry.map { [$0.id] })
+            } catch { self?.alert(CWL("无法下载预设"), error.localizedDescription) }
+        }
+    }
+
+    private func confirmVehiclePreset(_ package: VehiclePresetPackage, source: String?, updating ids: Set<String>? = nil) {
+        guard canEditVehiclePresets else { return }
+        let profiles = package.profiles.filter { ids?.contains($0.id) ?? true }
+        let sources = Set(profiles.compactMap { source ?? $0.updateRepository })
+        let lines = profiles.map { preset in
+            let controlProtocol = preset.protocolRules?.udpControl == true ? "UDP" : "TCP"
+            let address = [preset.address, preset.controlPort.map { "\(controlProtocol) \($0)" }, preset.videoPort.map { "UDP \($0)" }]
+                .compactMap { $0 }.joined(separator: " · ")
+            let canvas = preset.declaredSourceCanvas
+            return "\(preset.displayName) · v\(preset.revision)\n\(address) · \(canvas.width)×\(canvas.height)"
+        }
+        let details = lines + (sources.isEmpty ? [CWL("本地文件")] : sources.sorted())
+        let prompt = UIAlertController(title: package.title, message: details.joined(separator: "\n"), preferredStyle: .alert)
+        prompt.addAction(UIAlertAction(title: ids == nil ? CWL("导入") : CWL("更新"), style: .default) { [weak self] _ in
+            guard let self, self.canEditVehiclePresets else { return }
+            do {
+                try self.vehiclePresetStore.install(package, source: source, updating: ids)
+                self.reloadVehiclePresets()
+                self.outputModeChanged()
+            } catch { self.alert(CWL("无法导入"), error.localizedDescription) }
+        })
+        prompt.addAction(UIAlertAction(title: CWL("取消"), style: .cancel))
+        (settingsNavigation?.topViewController ?? self).present(prompt, animated: true)
+    }
+
+    @objc private func vehiclePresetUpdateSwitchChanged() {
+        UserDefaults.standard.set(automaticVehiclePresetUpdate.isOn, forKey: Self.vehiclePresetAutoUpdateKey)
+        if automaticVehiclePresetUpdate.isOn {
+            checkForVehiclePresetUpdates()
+        } else {
+            vehiclePresetUpdateTask?.cancel()
+        }
+    }
+
+    private func scheduleVehiclePresetUpdateCheck() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+            self?.checkForVehiclePresetUpdates()
+        }
+    }
+
+    private func checkForVehiclePresetUpdates() {
+        guard automaticVehiclePresetUpdate.isOn, canEditVehiclePresets,
+              UIApplication.shared.applicationState == .active, vehiclePresetUpdateTask == nil else { return }
+        let defaults = UserDefaults.standard
+        let dates = defaults.dictionary(forKey: Self.vehiclePresetCheckDatesKey) as? [String: Date] ?? [:]
+        let entries = vehiclePresets.filter { $0.source != nil }
+        guard !entries.isEmpty else { return }
+        vehiclePresetUpdateTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.vehiclePresetUpdateTask = nil }
+            var checked = dates
+            var changed = false
+            for entry in entries {
+                guard !Task.isCancelled, self.automaticVehiclePresetUpdate.isOn,
+                      self.canEditVehiclePresets,
+                      UIApplication.shared.applicationState == .active else { break }
+                guard let source = entry.source else { continue }
+                let key = source.lowercased() + "#" + entry.assetID
+                guard checked[key].map({ Date().timeIntervalSince($0) >= 86_400 }) ?? true else { continue }
+                do {
+                    let candidates = try await VehiclePresetDownload.candidates(source, matching: entry.assetID)
+                    if let candidate = candidates.first {
+                        let package = try await VehiclePresetDownload.download(candidate)
+                        guard !Task.isCancelled, self.automaticVehiclePresetUpdate.isOn,
+                              self.canEditVehiclePresets,
+                              UIApplication.shared.applicationState == .active else { break }
+                        let ids = Set(self.vehiclePresets.filter {
+                            $0.assetID == entry.assetID && $0.source?.lowercased() == source.lowercased()
+                        }.map(\.id))
+                        changed = try self.vehiclePresetStore.install(package, source: candidate.source, updating: ids, automatically: true) || changed
+                    }
+                    checked[key] = Date()
+                } catch {
+                    if !Task.isCancelled {
+                        checked[key] = Date().addingTimeInterval(-82_800)
+                        self.log("车型预设自动更新失败：\(error.localizedDescription)")
+                    }
+                }
+            }
+            defaults.set(checked, forKey: Self.vehiclePresetCheckDatesKey)
+            if changed {
+                self.reloadVehiclePresets()
+                if self.canEditVehiclePresets { self.outputModeChanged() }
+            }
+        }
+    }
+
 
     // MARK: - 雅迪
 
@@ -2952,7 +3822,7 @@ extension ReceiverViewController {
         refreshYadeaSizeLabel()
         yadeaAddressField.keyboardType = .decimalPad
         yadeaAddressField.addTarget(self, action: #selector(saveHeadUnitOutput), for: .editingDidEnd)
-        yadeaDashboardStyleControl.selectedSegmentIndex = DashboardStyle.saved.rawValue
+        yadeaDashboardStyleControl.selectedSegmentIndex = DashboardStyle.saved.segmentIndex
         yadeaDashboardStyleControl.addTarget(self, action: #selector(yadeaDashboardStyleChanged), for: .valueChanged)
         yadeaDashboardThemeControl.selectedSegmentIndex = DashboardThemeMode.saved.rawValue
         yadeaDashboardThemeControl.addTarget(self, action: #selector(yadeaDashboardThemeChanged), for: .valueChanged)
@@ -3015,11 +3885,7 @@ extension ReceiverViewController {
     }
 
     @objc private func yadeaDashboardStyleChanged() {
-        let raw = DashboardStyle(rawValue: yadeaDashboardStyleControl.selectedSegmentIndex) ?? .mPower
-        let style = raw.isSelectable ? raw : .mPower
-        if yadeaDashboardStyleControl.selectedSegmentIndex != style.rawValue {
-            yadeaDashboardStyleControl.selectedSegmentIndex = style.rawValue
-        }
+        let style = DashboardStyle.fromSegmentIndex(yadeaDashboardStyleControl.selectedSegmentIndex)
         style.save()
         rideDashboard?.setStyle(style, persist: false, showHUD: false)
     }
@@ -3042,7 +3908,7 @@ extension ReceiverViewController {
     }
 
     private func yadeaDisplayAreaPage() -> SettingsPageController {
-        let profile = activeYadeaProfile ?? selectedYadeaProfile
+        let profile = selectedYadeaProfile
         let editor = YadeaDisplayAreaEditor(profile: profile, area: .saved(for: profile))
         editor.onPreview = { [weak self] area in
             guard let self, self.running, self.outputMode == .yadea, self.yadeaCalibrationSwitch.isOn else { return }
@@ -3169,7 +4035,7 @@ extension ReceiverViewController {
         }
 
         bottomActionBar.translatesAutoresizingMaskIntoConstraints = false
-        bottomActionBar.backgroundColor = .systemGroupedBackground
+        bottomActionBar.backgroundColor = RideInk.background
         let ctaHairline = UIView()
         ctaHairline.backgroundColor = .separator
         ctaHairline.translatesAutoresizingMaskIntoConstraints = false
@@ -3284,8 +4150,12 @@ extension ReceiverViewController {
 
     /// 切换页签，同时把设置页按需内嵌进来。
     private func selectTab(_ index: Int) {
+        if index != 0 { stopRideBootPreview() }
+        if index == 0 { refreshHomeReadinessUI() }
         let leavingSettings = selectedTab == 1 && index != 1
         selectedTab = index
+        view.backgroundColor = index == 0 ? RideInk.background : .systemGroupedBackground
+        tabBar.backgroundColor = index == 0 ? RideInk.pair(0xfcfdff, 0x111822) : .systemBackground
         if index == 1 { ensureSettingsEmbedded() }
         connectScroll.isHidden = index != 0
         bottomActionBar.isHidden = index != 0
@@ -3298,7 +4168,8 @@ extension ReceiverViewController {
             let weight: UIImage.SymbolWeight = (position == 0 && on) ? .semibold : .regular
             let cfg = UIImage.SymbolConfiguration(pointSize: 17, weight: weight)
             button.configuration?.image = UIImage(systemName: on ? selectedSymbols[position] : normalSymbols[position], withConfiguration: cfg)
-            button.configuration?.baseForegroundColor = on ? .label : .tertiaryLabel
+            button.configuration?.baseForegroundColor = index == 0
+                ? (on ? RideInk.accent : RideInk.note) : (on ? .label : .tertiaryLabel)
         }
         if index != 1 { view.endEditing(true) }
         navigationController?.setNavigationBarHidden(index != 0, animated: false)
@@ -3371,35 +4242,43 @@ extension ReceiverViewController {
             .externalLink(CWL("GitHub 项目"), icon: ("chevron.left.forwardslash.chevron.right", .systemIndigo)) {
                 UIApplication.shared.open(Self.projectURL)
             },
-            .externalLink(CWL("抖音"), icon: ("music.note", .systemPink)) {
+            .externalLink(CWL("作者主页"), icon: ("music.note", .systemPink)) {
                 UIApplication.shared.open(Self.authorURL)
             },
-            .page("打赏", icon: ("heart.fill", .systemOrange)) { YadeaTipViewController() },
+            .page("请喝咖啡", icon: ("heart.fill", .systemOrange)) { YadeaTipViewController() },
         ]
     }
 
     private func usagePage() -> SettingsPageController {
-        page(CWL("使用说明")) {
+        page(CWL("使用教程")) {
             [
                 SettingsSection(CWL("1. 先连 Wi-Fi"), [
                     .guide(CWL("让 iPhone 加入 Wi-Fi"), icon: ("wifi", .systemBlue),
                            CWL("在 iPhone 的 Wi-Fi 设置中加入雅迪仪表热点。")),
                     .guide(CWL("选择同名预设"), icon: ("list.bullet", .systemBlue),
-                           CWL("回到 App，在「Wi-Fi 预设」选择刚连的仪表网络。第一次使用时请在「Wi-Fi 与网络」添加。"))
+                           CWL("回到 App，打开「设置 › 我的车辆」，添加或选择刚连接的仪表网络。"))
                 ]),
                 SettingsSection(CWL("2. 启动雅迪投屏"), [
-                    .guide(CWL("雅迪 5 寸"), icon: ("display", .systemIndigo),
-                           CWL("在仪表上打开投屏后，首次手动启动本机 CarPlay。成功出画后，App 会记住仪表网络。")),
+                    .guide(CWL("雅迪仪表"), icon: ("display", .systemIndigo),
+                           CWL("在首页选择车型和尺寸，在仪表上打开投屏，点击「开始投屏」。连接后可打开骑行表盘。")),
                     .guide(CWL("网页浏览器（HTTP CarPlay）"), icon: ("globe", .systemTeal),
-                           CWL("在首页顶部切换至「浏览器（HTTP）」（或在「设置 › 输出 › 输出方式」选择），确保接收设备与 iPhone 连同一 Wi-Fi，启动 CarPlay 后在浏览器打开首页显示的 HTTP 地址（默认端口 9888）即可观看并触控。"))
+                           CWL("在「设置 › 高级设置 › 输出方式」选择浏览器，确保接收设备与 iPhone 连同一 Wi-Fi，启动 CarPlay 后在浏览器打开首页「更多连接选项」显示的 HTTP 地址（默认端口 9888）即可观看并触控。"))
                 ]),
-                SettingsSection(CWL("3. 常见问题"), [
+                SettingsSection("3. 骑行与后台", [
+                    .guide("骑行导航", icon: ("location", .systemBlue),
+                           "打开骑行表盘，点「骑行导航」搜索目的地。Apple 地图无需 Key。选择高德时需配置自己的 Web 服务 Key。"),
+                    .guide("锁屏与画中画", icon: ("pip", .systemIndigo),
+                           "在 iPhone 设置 › 通用 › CarPlay 中允许锁定时使用。画中画自动开启还需在系统画中画设置中启用。后台会增加耗电，地图超出缓存范围时显示路线示意。"),
+                    .guide("更新车型", icon: ("arrow.down.circle", .systemBlue),
+                           "停止连接后，在首页「快速更新」导入车型文件或选择 GitHub 链接。")
+                ]),
+                SettingsSection(CWL("4. 常见问题"), [
                     .guide(CWL("卡在正在连接"), icon: ("arrow.clockwise", .systemOrange),
                            CWL("核对 iPhone 连的 Wi-Fi 和预设是否同名。仍连不上，关开一次 Wi-Fi，回到 App 重新启动。")),
                     .guide(CWL("仪表没有画面"), icon: ("display", .systemPurple),
                            CWL("确认仪表已打开投屏，并在「输出设置」核对仪表 IP。先结束其他投屏。")),
                     .guide(CWL("音乐组件仅支持 Apple Music"), icon: ("music.note", .systemPink),
-                           CWL("受 iOS 系统沙盒限制，仪表音乐组件仅支持同步 Apple Music（系统自带音乐）的歌名、封面与进度，暂不支持读取网易云音乐、QQ 音乐等第三方音乐 App。使用其他音乐软件时，可在「输出设置 › 仪表小组件布局」中将该卡槽替换为导航、功率弧表、BMS 或加速计时器。"))
+                           CWL("受 iOS 系统沙盒限制，仪表音乐组件仅支持同步 Apple Music（系统自带音乐）的歌名、封面与进度，暂不支持读取网易云音乐、QQ 音乐等第三方音乐 App。使用其他音乐软件时，可在「设置 › 表盘与外观 › 仪表小组件布局」中将该卡槽替换为导航、功率弧表、BMS 或加速计时器。"))
                 ])
             ]
         }
@@ -3424,34 +4303,156 @@ extension ReceiverViewController {
     // MARK: Root
 
     fileprivate func rootSettingsPage() -> SettingsPageController {
-        page(CWL("设置")) { [unowned self] in
+        page("设置") { [unowned self] in
+            var connection: [SettingsRow] = [
+                .page("我的车辆", icon: ("car.fill", .systemBlue), detail: { [unowned self] in
+                    self.rememberedVehicleName ?? WiFiPresetStore.selected()?.ssid
+                }) { [unowned self] in self.myVehiclesPage() },
+                .control("自动连接", icon: ("bolt.car", .systemBlue), autoConnectSwitch),
+                .page(CarWithinLanguage.isEnglish ? "Shortcuts" : "快捷指令", icon: ("link", .systemBlue)) { [unowned self] in
+                    self.rideShortcutsSettingsPage()
+                }
+            ]
+            connection.append(.page(CWL("蓝牙重连"), icon: ("antenna.radiowaves.left.and.right", .systemBlue), detail: { [unowned self] in
+                self.yadeaBluetooth.savedDevice?.name ?? CWL("未选择")
+            }) { [unowned self] in self.yadeaBluetoothPage() })
+            return [
+                SettingsSection("车辆与连接", connection),
+                SettingsSection("骑行体验", [
+                    .page("表盘与外观", icon: ("speedometer", .systemBlue)) { [unowned self] in self.rideAppearancePage() },
+                    .page("导航设置", icon: ("location.fill", .systemIndigo)) { [unowned self] in self.navFirstPage() },
+                    .page("电池与 BMS", icon: ("battery.100", .systemGreen)) { [unowned self] in self.antBMS.settingsPage() },
+                    .page("音乐组件", icon: ("music.note", .systemPink)) { [unowned self] in self.rideMusicPage() }
+                ]),
+                SettingsSection("投屏设置", [
+                    .page("画面与音质", icon: ("rectangle.on.rectangle", .systemGreen)) { [unowned self] in self.projectionMediaPage() },
+                    .control("锁屏后台运行", icon: ("lock.fill", .systemPurple), keepAliveSwitch),
+                    .control("画中画", icon: ("pip.fill", .systemIndigo), pictureInPictureTiming)
+                ]),
+                SettingsSection("支持与帮助", [
+                    .page("使用教程", icon: ("book.fill", .systemOrange)) { [unowned self] in self.usagePage() },
+                    .page("高级设置", icon: ("slider.horizontal.3", .systemGray)) { [unowned self] in self.advancedProjectionPage() },
+                    .page("关于 YadaFlow", icon: ("info.circle.fill", .systemGray)) { [unowned self] in self.aboutPage() }
+                ])
+            ]
+        }
+    }
+
+    private func rideShortcutsSettingsPage() -> SettingsPageController {
+        let english = CarWithinLanguage.isEnglish
+        let link = "yadaflow://start"
+        let name = english ? "Shortcuts" : "快捷指令"
+
+        func shortcutsURL(_ destination: String) {
+            guard let url = URL(string: destination) else { return }
+            UIApplication.shared.open(url, options: [:]) { [weak self] opened in
+                if !opened {
+                    self?.alert(name, english ? "Open Apple Shortcuts on your iPhone to continue." : "请在 iPhone 上手动打开苹果「快捷指令」继续设置。")
+                }
+            }
+        }
+
+        return page(name) { [unowned self] in
+            let hasSavedHotspot = WiFiPresetStore.selected() != nil
+            let selectedWiFiText: String
+            if hasSavedHotspot {
+                selectedWiFiText = english ? "Choose your own instrument Wi-Fi only. Don’t choose Any Network."
+                                           : "只选你自己的车机 Wi-Fi，不要选「任何网络」。"
+            } else {
+                selectedWiFiText = english ? "No instrument hotspot is saved. Select or save your hotspot under My Vehicles first."
+                                           : "还没保存仪表热点。先到「我的车辆」选择或保存车机 Wi-Fi。"
+            }
+            var wifiRows: [SettingsRow] = [
+                .guide(english ? "1. Trigger: join the instrument Wi-Fi" : "1. 触发条件：加入车机 Wi-Fi",
+                       icon: ("wifi", .systemBlue), selectedWiFiText),
+                .guide(english ? "2. Action: Open URLs" : "2. 动作：打开 URL",
+                       icon: ("link", .systemIndigo),
+                       english ? "In Shortcuts → Automation → + → Wi-Fi, choose the saved network, pick Run Immediately, then add Open URLs and paste the start link."
+                               : "在苹果「快捷指令 → 自动化 → ＋ → Wi-Fi」选热点，设为「立即运行」，添加「打开 URL」并粘贴启动链接。")
+            ]
+            if !hasSavedHotspot {
+                wifiRows.append(.page(english ? "Go to My Vehicles" : "前往我的车辆", icon: ("car.fill", .systemBlue)) { [unowned self] in
+                    self.myVehiclesPage()
+                })
+            } else {
+                wifiRows.append(.externalLink(english ? "Open Shortcuts to set it up" : "去「快捷指令」设置自动化",
+                                             icon: ("arrow.up.forward.app", .systemBlue)) {
+                    shortcutsURL("shortcuts://")
+                })
+            }
+            return [
+                SettingsSection(english ? "Start when Wi-Fi connects" : "连上车机 Wi-Fi 后自动启动",
+                    footer: english ? "Set up the automation in Apple Shortcuts. This page does not create or enable it."
+                                    : "需要在苹果「快捷指令」里手动建自动化。这个页面不会替你启用。", wifiRows),
+                SettingsSection(english ? "Run manually" : "手动一键启动",
+                    footer: english ? "Join your instrument Wi-Fi before running this shortcut. It does not join Wi-Fi for you."
+                                    : "先连上仪表 Wi-Fi，再运行快捷指令。它不会替 iPhone 连接热点。", [
+                    .action(english ? "Copy start link" : "复制启动链接", icon: ("doc.on.doc", .systemBlue)) { [unowned self] in
+                        UIPasteboard.general.string = link
+                        self.alert(name, english ? "Copied: " + link : "已复制：" + link)
+                    },
+                    .externalLink(english ? "Create a manual shortcut" : "新建手动快捷指令",
+                                  icon: ("plus.app", .systemBlue)) { shortcutsURL("shortcuts://create-shortcut") },
+                    .guide(english ? "Add the Open URLs action" : "添加「打开 URL」",
+                           icon: ("link", .systemIndigo), link)
+                ]),
+                SettingsSection(english ? "Test it before riding" : "停车验证", [
+                    .guide(english ? "First test with the phone unlocked" : "先在解锁状态下测试",
+                           icon: ("checkmark.circle", .systemTeal),
+                           english ? "Disconnect and rejoin the instrument hotspot and check that YadaFlow opens. An existing Wi-Fi connection does not trigger it again."
+                                   : "断开后重新加入仪表热点，看 YadaFlow 是否打开。手机已经连着时，不会重复触发。"),
+                    .guide(english ? "If it doesn’t open while locked" : "锁屏没打开怎么办",
+                           icon: ("lock", .systemOrange),
+                           english ? "Locked-screen behavior can vary. If it doesn’t open, unlock and use the manual shortcut."
+                                   : "锁屏能否唤起 App 要实测。没打开就解锁，改用手动快捷指令。")
+                ])
+            ]
+        }
+    }
+
+    private func myVehiclesPage() -> SettingsPageController {
+        page("我的车辆") { [unowned self] in
             var connection: [SettingsRow] = []
             if needsNetworkDetails {
-                connection.append(.page(CWL("Wi-Fi 与网络"), icon: ("wifi", .systemBlue), detail: { [unowned self] in
-                    self.running || self.waitingForNetwork ? nil : CWL("添加")
+                connection.append(.page(CWL("添加仪表网络"), icon: ("wifi", .systemBlue), detail: { [unowned self] in
+                    self.running || self.waitingForNetwork ? nil : CWL("Wi-Fi")
                 }) { [unowned self] in self.wifiForm(adding: true) })
             }
-            connection.append(.page(CWL("Wi-Fi 预设"), icon: ("list.bullet", .systemBlue), detail: { WiFiPresetStore.selected()?.ssid ?? CWL("未选择") }) { [unowned self] in self.presetsPage() })
-            connection.append(.control(CWL("开机自动连接"), icon: ("bolt.car", .systemBlue), autoConnectSwitch))
-            connection.append(.page(CWL("雅迪蓝牙重连"), icon: ("antenna.radiowaves.left.and.right", .systemBlue), detail: { [unowned self] in
-                self.yadeaBluetooth.savedDevice?.name ?? CWL("尚未选择设备")
-            }) { [unowned self] in self.yadeaBluetoothPage() })
+            connection.append(.page(CWL("选择网络"), icon: ("list.bullet", .systemBlue), detail: { WiFiPresetStore.selected()?.ssid ?? CWL("未选择") }) { [unowned self] in self.presetsPage() })
             connection.append(.page(CWL("已记住的车机"), icon: ("checkmark.shield.fill", .systemGreen), detail: { [unowned self] in
                 self.rememberedVehicleName ?? CWL("尚未连接")
             }) { [unowned self] in self.rememberedVehiclePage() })
 
-            var outputRows: [SettingsRow] = [
-                .control(CWL("输出方式"), icon: ("network", .systemBlue), outputModeControl),
-                .page(CWL("输出设置"), icon: ("slider.horizontal.3", .systemGray)) { [unowned self] in self.headUnitPage() }
-            ]
-            if outputMode == .browser {
-                outputRows.append(.page(CWL("HTTPS 设置"), icon: ("lock.shield", .systemBlue)) { [unowned self] in self.httpsSettingsPage() })
-            }
+            return [SettingsSection("连接管理", connection)]
+        }
+    }
+
+    private func rideAppearancePage() -> SettingsPageController {
+        page("表盘与外观") { [unowned self] in
+            [SettingsSection("骑行表盘", [
+                .control("表盘主题", yadeaDashboardStyleControl),
+                .control("表盘配色", yadeaDashboardThemeControl),
+                .page("仪表小组件布局") { [unowned self] in self.yadeaSideWidgetsPage() }
+            ]), SettingsSection("应用与 CarPlay", [.control("外观", appearanceControl)])]
+        }
+    }
+
+    private func rideMusicPage() -> SettingsPageController {
+        page("音乐组件") { [unowned self] in
+            [SettingsSection(footer: "支持 Apple Music 歌名、封面和播放进度。请在对应表盘的组件布局中选择音乐。", [
+                .page("M Power 组件") { [unowned self] in self.yadeaSideWidgetsPage() },
+                .page("领航组件") { [unowned self] in self.navFirstPage() }
+            ])]
+        }
+    }
+
+    private func projectionMediaPage() -> SettingsPageController {
+        page("画面与音质") { [unowned self] in
+            var outputRows: [SettingsRow] = []
             outputRows.append(.page(CWL("画面"), icon: ("rectangle.on.rectangle", .systemGreen), detail: { [unowned self] in
                 if self.outputMode == .zeehoSEPlus { return CWL("跟随仪表上报尺寸") }
                 return self.outputMode.usesInstrumentWiFi ? CWL("仪表固定尺寸") : self.followsCarScreen ? CWL("跟随车机") : self.resolutionControl.selectedTitle.components(separatedBy: "（").first
             }) { [unowned self] in self.displayPage() })
-            outputRows.append(.control(CWL("CarPlay 外观"), icon: ("circle.lefthalf.filled", .systemBlue), appearanceControl))
             outputRows.append(.page(CWL("声音"), icon: ("speaker.wave.2.fill", .systemOrange), detail: { [unowned self] in
                 switch self.soundOutput {
                 case .carWithin: return CWL("接收设备播放")
@@ -3459,28 +4460,27 @@ extension ReceiverViewController {
                 case .browser: return CWL("Wi-Fi 伴音")
                 }
             }) { [unowned self] in self.soundPage() })
+            return [SettingsSection("投屏", outputRows)]
+        }
+    }
+
+    private func advancedProjectionPage() -> SettingsPageController {
+        page("高级设置") { [unowned self] in
+            var outputRows: [SettingsRow] = [
+                .control(CWL("输出方式"), icon: ("network", .systemBlue), outputModeControl),
+                .page(CWL("输出设置"), icon: ("slider.horizontal.3", .systemGray)) { [unowned self] in self.headUnitPage() },
+            ]
+            if outputMode == .browser {
+                outputRows.append(.page(CWL("HTTPS 设置"), icon: ("lock.shield", .systemBlue)) { [unowned self] in self.httpsSettingsPage() })
+            }
             outputRows.append(.control(CWL("驾驶位"), icon: ("steeringwheel", .systemTeal), driveControl))
             outputRows.append(.page(CWL("车辆"), icon: ("car.fill", .systemTeal)) { [unowned self] in self.vehiclePage() })
 
-            let backgroundRows: [SettingsRow] = [
-                .page("电池与 BMS", icon: ("battery.100", .systemGreen)) { [unowned self] in self.antBMS.settingsPage() },
-                .control(CWL("锁屏与后台继续运行"), icon: ("lock.fill", .systemPurple), keepAliveSwitch),
-                .control(CWL("画中画开启时机"), icon: ("pip.fill", .systemIndigo), pictureInPictureTiming)
-            ]
-
-            let moreRows: [SettingsRow] = [
-                .page(CWL("运行日志"), icon: ("doc.text", .systemGray)) { [unowned self] in self.logPage() },
-                .page(CWL("使用说明"), icon: ("book.fill", .systemOrange)) { [unowned self] in self.usagePage() },
-                .page(CWL("诊断"), icon: ("stethoscope", .systemTeal)) { [unowned self] in self.diagnosticsPage() },
-                .page(CWL("关于"), icon: ("info.circle.fill", .systemGray)) { [unowned self] in self.aboutPage() }
-            ]
-
             return [
-                SettingsSection([.view(self.summaryCardView())]),
-                SettingsSection(CWL("连接"), connection),
-                SettingsSection(CWL("输出"), outputRows),
-                SettingsSection(CWL("电池与后台"), footer: CWL("锁屏前，请在 iPhone「设置 › 通用 › CarPlay › YadaFlow」中打开「锁定时允许 CarPlay」。后台运行会增加耗电。画中画仅显示实时画面。离开 App 时自动开启需打开 iPhone「设置 › 通用 › 画中画」中的自动选项。"), backgroundRows),
-                SettingsSection(CWL("其他"), moreRows)
+                SettingsSection("输出", outputRows),
+                SettingsSection("维护", [
+                    .page("诊断", icon: ("stethoscope", .systemTeal)) { [unowned self] in self.diagnosticsPage() }
+                ])
             ]
         }
     }
@@ -3495,7 +4495,7 @@ extension ReceiverViewController {
         icon.heightAnchor.constraint(equalToConstant: 30).isActive = true
         icon.setContentHuggingPriority(.required, for: .horizontal)
         let title = UILabel()
-        title.text = outputMode.title
+        title.text = currentOutputTitle
         title.font = .preferredFont(forTextStyle: .headline)
         title.adjustsFontForContentSizeCategory = true
         let plan = planDisplay(for: targetScreen)
@@ -3586,7 +4586,7 @@ extension ReceiverViewController {
                 SettingsSection([
                     .info(CWL("车机"), name),
                     .info(CWL("上次连接"), self.lastConnectedText ?? CWL("暂无记录")),
-                    .info(CWL("当前输出"), self.outputMode.title)
+                    .info(CWL("当前输出"), self.currentOutputTitle)
                 ]),
                 SettingsSection(footer: CWL("忘记后会清除连接记录，下次需要手动启动。"), [
                     .action(CWL("忘记这台车机"), destructive: true) { [unowned self] in self.forgetVehicle() }
@@ -3610,6 +4610,13 @@ extension ReceiverViewController {
                 let size = profile != .zeeho62 ? "跟随仪表上报尺寸" : profile.preferredSize.description
                 return [
                     SettingsSection(outputMode.title, [.info(CWL("仪表画面"), "\(size) · H.264 · 目标 \(selectedZeehoFrameRate.rawValue) FPS")]),
+                    SettingsSection(CWL("图标"), [.control(CWL("CarPlay 图标大小"), icon: ("square.grid.2x2.fill", .systemPurple), iconSizeControl)])
+                ]
+            }
+            if let preset = importedVehicle {
+                let canvas = preset.declaredSourceCanvas
+                return [
+                    SettingsSection(preset.displayName, [.info(CWL("本机 CarPlay"), "\(canvas.width)×\(canvas.height) · H.264 · 30 FPS")]),
                     SettingsSection(CWL("图标"), [.control(CWL("CarPlay 图标大小"), icon: ("square.grid.2x2.fill", .systemPurple), iconSizeControl)])
                 ]
             }
@@ -3833,15 +4840,37 @@ extension ReceiverViewController {
     // MARK: - 首页状态机与重构视图辅助
 
     private func configureTopNavigationBar() {
+        let appearance = UINavigationBarAppearance()
+        appearance.configureWithOpaqueBackground()
+        appearance.backgroundColor = RideInk.background
+        appearance.shadowColor = .clear
+        navigationItem.standardAppearance = appearance
+        navigationItem.scrollEdgeAppearance = appearance
+        let brandIcon = UIImageView(image: UIImage(named: "YadaFlowYIcon"))
+        brandIcon.contentMode = .scaleAspectFill
+        brandIcon.layer.cornerRadius = 9
+        brandIcon.layer.cornerCurve = .continuous
+        brandIcon.clipsToBounds = true
+        brandIcon.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            brandIcon.widthAnchor.constraint(equalToConstant: 32),
+            brandIcon.heightAnchor.constraint(equalToConstant: 32)
+        ])
+
         let brandLabel = UILabel()
         brandLabel.text = "YadaFlow"
         brandLabel.font = .systemFont(ofSize: 22, weight: .bold)
-        brandLabel.textColor = .label
-        navigationItem.leftBarButtonItem = UIBarButtonItem(customView: brandLabel)
+        brandLabel.textColor = RideInk.ink
+
+        let brandStack = UIStackView(arrangedSubviews: [brandIcon, brandLabel])
+        brandStack.axis = .horizontal
+        brandStack.alignment = .center
+        brandStack.spacing = 8
+        navigationItem.leftBarButtonItem = UIBarButtonItem(customView: brandStack)
 
         navStatusDot.translatesAutoresizingMaskIntoConstraints = false
-        navStatusDot.layer.cornerRadius = 4
-        navStatusLabel.font = .systemFont(ofSize: 12.5, weight: .semibold)
+        navStatusDot.layer.cornerRadius = 3
+        navStatusLabel.font = .systemFont(ofSize: 12, weight: .medium)
         navStatusLabel.translatesAutoresizingMaskIntoConstraints = false
 
         let pillStack = UIStackView(arrangedSubviews: [navStatusDot, navStatusLabel])
@@ -3850,14 +4879,14 @@ extension ReceiverViewController {
         pillStack.spacing = 6
         pillStack.translatesAutoresizingMaskIntoConstraints = false
 
-        navStatusPill.layer.cornerRadius = 14
+        navStatusPill.layer.cornerRadius = 12
         navStatusPill.layer.cornerCurve = .continuous
         navStatusPill.addSubview(pillStack)
         NSLayoutConstraint.activate([
-            navStatusDot.widthAnchor.constraint(equalToConstant: 8),
-            navStatusDot.heightAnchor.constraint(equalToConstant: 8),
-            pillStack.topAnchor.constraint(equalTo: navStatusPill.topAnchor, constant: 6),
-            pillStack.bottomAnchor.constraint(equalTo: navStatusPill.bottomAnchor, constant: -6),
+            navStatusDot.widthAnchor.constraint(equalToConstant: 6),
+            navStatusDot.heightAnchor.constraint(equalToConstant: 6),
+            pillStack.topAnchor.constraint(equalTo: navStatusPill.topAnchor, constant: 5),
+            pillStack.bottomAnchor.constraint(equalTo: navStatusPill.bottomAnchor, constant: -5),
             pillStack.leadingAnchor.constraint(equalTo: navStatusPill.leadingAnchor, constant: 10),
             pillStack.trailingAnchor.constraint(equalTo: navStatusPill.trailingAnchor, constant: -10)
         ])
@@ -3925,9 +4954,10 @@ extension ReceiverViewController {
         homeOutputModeControl.isEnabled = !locked
         contextBar.isEnabled = !locked
         carPlayDashboardHint.isHidden = !supportsCarPlayDashboard || !carButtonSwitch.isOn
-        rideDashboardButton.isHidden = standaloneDashboardRunning || (running && !supportsCarPlayDashboard)
+        rideDashboardButton.isHidden = !running || standaloneDashboardRunning || !supportsCarPlayDashboard
+        refreshRideHome()
         rideDashboardButton.isEnabled = !waitingForNetwork
-        rideDashboardButton.configuration?.title = running ? CWL("打开 M Power 表盘") : CWL("单独投屏 M Power 表盘")
+        rideDashboardButton.configuration?.title = running ? CWL("打开骑行表盘") : CWL("投屏骑行表盘")
 
         // 1. Top status capsule
         switch readiness {
@@ -3937,10 +4967,10 @@ extension ReceiverViewController {
             navStatusLabel.textColor = .systemOrange
             navStatusPill.backgroundColor = UIColor.systemOrange.withAlphaComponent(0.14)
         case .ready:
-            navStatusDot.backgroundColor = .systemGreen
+            navStatusDot.backgroundColor = RideInk.green
             navStatusLabel.text = CWL("准备就绪")
-            navStatusLabel.textColor = .systemGreen
-            navStatusPill.backgroundColor = UIColor.systemGreen.withAlphaComponent(0.14)
+            navStatusLabel.textColor = RideInk.green
+            navStatusPill.backgroundColor = RideInk.greenFill
         case .connecting(let detail):
             navStatusDot.backgroundColor = .systemBlue
             navStatusLabel.text = detail
@@ -3979,7 +5009,7 @@ extension ReceiverViewController {
 
         browserModeExplanation.text = CWL("同一局域网的浏览器可打开下方地址，本机 CarPlay 需先选用 Wi-Fi 预设。")
 
-        // 4. Bottom primary CTA button
+        // Keep the CTA and status capsule on the same snapshot. Never mix setTitle with configuration.
         var config = UIButton.Configuration.filled()
         config.cornerStyle = .large
         config.imagePadding = 8
@@ -3996,10 +5026,21 @@ extension ReceiverViewController {
             config.baseForegroundColor = .systemOrange
             startButton.isEnabled = true
         case .ready:
-            config.title = CWL("启动本机 CarPlay")
-            config.image = UIImage(systemName: "play.fill")
-            config.baseBackgroundColor = .label
-            config.baseForegroundColor = .systemBackground
+            config.title = CWL("开始投屏")
+            config.image = UIImage(systemName: "airplayvideo")
+            config.baseBackgroundColor = .systemBlue
+            config.baseForegroundColor = .white
+            if identity != nil {
+                config.cornerStyle = .fixed
+                config.background.cornerRadius = 15
+                config.background.customView = RideBand(marker: false)
+                config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { input in
+                    var result = input
+                    result.font = UIFontMetrics(forTextStyle: .headline).scaledFont(
+                        for: .systemFont(ofSize: 17, weight: .semibold), maximumPointSize: 23)
+                    return result
+                }
+            }
             startButton.isEnabled = identity != nil
         case .connecting:
             config.title = CWL("取消连接")
@@ -4008,7 +5049,15 @@ extension ReceiverViewController {
             config.baseForegroundColor = .label
             startButton.isEnabled = true
         case .running:
-            config.title = standaloneDashboardRunning ? CWL("停止表盘投屏") : CWL("停止投屏")
+            if standaloneDashboardRunning {
+                config.title = CWL("停止表盘投屏")
+            } else {
+                switch modeControl.selectedSegmentIndex {
+                case 2: config.title = CWL("停止 iPad 连接")
+                case 0: config.title = CWL("停止接收")
+                default: config.title = CWL("停止投屏")
+                }
+            }
             config.image = UIImage(systemName: "stop.fill")
             config.baseBackgroundColor = .systemRed
             config.baseForegroundColor = .white
@@ -4173,12 +5222,19 @@ extension ReceiverViewController {
     // MARK: 输出方式
 
     fileprivate func headUnitPage() -> SettingsPageController {
-        log("准备打开输出设置 · \(outputMode.title)")
+        log("准备打开输出设置 · \(currentOutputTitle)")
         let controller = page(CWL("输出设置")) { [unowned self] in
+            if let preset = importedVehicle {
+                return [SettingsSection(preset.displayName, [
+                    .info(CWL("仪表 IP 地址"), preset.address),
+                    .note(declaredOutputStatus)
+                ])]
+            }
             switch outputMode {
             case .browser: return browserOutputSections()
             case .carLife: return carLifeOutputSections()
             case .airPlay: return []
+            case .declaredProtocol: return []
             case .tailing: return tailingOutputSections()
             case .zeeho, .zeehoSEPlus, .zeehoAE2:
                 let name = outputMode == .zeehoAE2 ? "极核 AE2 Pro 5 寸" : outputMode == .zeehoSEPlus ? "极核 AE4 SE+ 升级版 5/5.5 寸" : CWL("极核 AE4 MAX2+ 6.2 寸")
@@ -4208,9 +5264,6 @@ extension ReceiverViewController {
                     yadeaAddressRow,
                     .note(yadeaSizeStatus),
                     .control("动态校准测试图", icon: ("scope", .systemBlue), yadeaCalibrationSwitch),
-                    .control("表盘主题", icon: ("rectangle.on.rectangle", .systemIndigo), yadeaDashboardStyleControl),
-                    .page("仪表小组件布局", icon: ("square.grid.2x2", .systemTeal)) { [unowned self] in self.yadeaSideWidgetsPage() },
-                    .control("表盘配色", icon: ("circle.lefthalf.filled", .systemBlue), yadeaDashboardThemeControl),
                 ]
                 if !running || yadeaCalibrationSwitch.isOn {
                     statusRows.insert(.page("显示区域裁剪", icon: ("crop", .systemBlue)) { [unowned self] in
@@ -4219,13 +5272,10 @@ extension ReceiverViewController {
                 }
                 statusRows.append(.guide(CWL("自动连接怎么用"), icon: ("arrow.triangle.2.circlepath", .systemBlue),
                     CWL("开启后，打开 App 就会按上次的输出方式自动启动。仪表断电或切换 Wi-Fi 后，App 会尝试回连。要在连上仪表热点后自动打开 YadaFlow，请在「快捷指令 → 自动化 → Wi-Fi」选择仪表热点，添加「URL」，填入 yadaflow://start，再添加「打开 URL」。")))
-                statusRows.append(.guide(CWL("按键怎么填"), icon: ("keyboard", .systemBlue),
-                    CWL("投屏时按一下车把按键，日志里会出现「仪表上行 1A 01 00」这样的十六进制串，把它填进下面「仪表按键」对应动作，改完立即生效。")))
                 return [
                     SettingsSection("仪表型号与尺寸", footer: "4.3 寸 480×272 · 5 寸 800×384 · 6 寸 960×384 · 7 寸星舰 1024×448。4.3、6、7 寸为测试档，连接后优先使用仪表回报尺寸。", [.view(yadeaSizeControl)]),
                     SettingsSection(CWL("雅迪仪表"), footer: CWL("让 iPhone 加入仪表 Wi-Fi，在仪表上打开投屏后启动 CarPlay。留空 IP 时自动取同网段网关 .1；仪表只认自己的地址时请手动填写。"), statusRows),
                     SettingsSection(CWL("铺满全屏"), footer: CWL("100% 是刚好铺满整块面板（等比填充后居中裁掉溢出）。画面被裁掉重要内容就调小，想更满就调大；上下位置用于把裁切偏上或偏下。拖动即时生效。"), yadeaFramingRows),
-                    SettingsSection(CWL("仪表按键（可选）"), footer: CWL("不填则不响应仪表按键。十六进制格式，可写 1A 01 00、0x1a,0x01 或 1a0100。"), yadeaKeyRows)
                 ]
             case .ninebot, .ninebotSeven, .ninebot43:
                 let fiveInch = outputMode == .ninebot
@@ -4265,6 +5315,7 @@ extension ReceiverViewController {
         if configuration.cfmotoProfile != nil { updateCfmotoStatus("正在推流到春风仪表…") }
         if configuration.yadeaAddress != nil { updateYadeaStatus(CWL("正在连接雅迪仪表…")) }
         if configuration.ninebotAddress != nil { updateNinebotStatus(CWL("正在连接九号仪表…")) }
+        if configuration.declaredProtocolOutput != nil { declaredOutputStatus.text = CWL("正在连接仪表…") }
         if configuration.tailingAddress != nil { updateTailingStatus(CWL("正在连接台铃仪表…")) }
         if configuration.carLifeEnabled {
             updateCarLifeStatus(CWL("正在等待车机连接…"))
@@ -4398,7 +5449,7 @@ extension ReceiverViewController {
 
     private func tailingOutputSections() -> [SettingsSection] {
         [
-            SettingsSection(CWL("台铃 4.3 寸"), footer: CWL("适用于 TL-DASH-V2 仪表。iPhone 加入仪表 Wi-Fi，在「Wi-Fi 与网络」填写该网络信息；开启仪表投屏后启动 CarPlay。请先退出其他投屏 App。"), [
+            SettingsSection(CWL("台铃 4.3 寸"), footer: CWL("适用于 TL-DASH-V2 仪表。iPhone 加入仪表 Wi-Fi，在「设置 › 我的车辆」填写该网络信息；开启仪表投屏后启动 CarPlay。请先退出其他投屏 App。"), [
                 .field(CWL("仪表 IP 地址"), tailingAddressField, placeholder: "192.168.1.1")
             ]),
             SettingsSection(footer: CWL("仪表输出固定为 480×272、JPEG，最高 20 FPS。本机 CarPlay 使用 H.264、960×544、30 FPS。声音由 iPhone／蓝牙输出；仪表不回传触控。"), [.note(tailingStatus)])
@@ -4614,6 +5665,360 @@ extension ReceiverViewController {
         row.isLayoutMarginsRelativeArrangement = true
         return .view(row)
     }
+
+    private func rideTrackSettingsPage() -> SettingsPageController {
+        page("F1 设置") {
+            let saved = TrackV4Config.saved
+            let modes = TrackBootMode.allCases
+            let boot = ChoiceMenu(items: modes.map(\.shortTitle))
+            boot.selectedSegmentIndex = modes.firstIndex(of: saved.bootMode) ?? 0
+            boot.addAction(UIAction { [weak boot] _ in
+                guard let index = boot?.selectedSegmentIndex, modes.indices.contains(index) else { return }
+                var next = TrackV4Config.saved
+                next.bootMode = modes[index]
+                next.save()
+            }, for: .valueChanged)
+
+            let effects = UISwitch()
+            effects.isOn = saved.performanceMode
+            effects.addAction(UIAction { [weak effects] _ in
+                guard let effects else { return }
+                var next = TrackV4Config.saved
+                next.performanceMode = effects.isOn
+                next.save()
+            }, for: .valueChanged)
+
+            return [SettingsSection("F1 竞速仪表", footer: "自动保存，下次打开 F1 时生效。", [
+                .control("开机动画", boot),
+                .control("流光与动效", effects)
+            ])]
+        }
+    }
+
+    // MARK: - Phone-only street-map settings
+
+    private var phoneStreetAvailable: Bool { !running && !waitingForNetwork && !standaloneDashboardRunning }
+
+    private func phoneStreetSection() -> SettingsSection {
+        let state = AmapRideKey.configurationState
+        let status: String
+        switch state {
+        case .empty: status = "未设置"
+        case .saved: status = "•••• · 已保存 · 未验证"
+        case .unavailable: status = "钥匙串暂不可用"
+        }
+        var rows: [SettingsRow] = [
+            .info("本机状态", status),
+            .page("申请教程", icon: ("list.bullet.rectangle", .systemBlue)) { [unowned self] in
+                self.phoneStreetKeyGuidePage()
+            }
+        ]
+        if phoneStreetAvailable {
+            if state != .unavailable {
+                rows.append(.action(state == .saved ? "替换 Key" : "添加 Key", icon: ("key.fill", .systemBlue)) { [weak self] in
+                    self?.editPhoneStreetKey(clear: false)
+                })
+                if state == .saved {
+                    rows.append(.action("清除本机 Key", destructive: true) { [weak self] in
+                        self?.editPhoneStreetKey(clear: true)
+                    })
+                }
+            }
+            rows.append(.page("手机预览 · 离线示意", icon: ("map.fill", .systemTeal)) { [unowned self] in
+                self.phoneStreetPreviewPage()
+            })
+        }
+        let note = phoneStreetAvailable
+            ? "和原有高德路线设置共用本机钥匙串。保存时不联网验证。要使用，请在骑行导航中选择「切换到高德」；搜索或算路时会发送当前位置和目的地。离线示意不需要 Key，不用于投屏。"
+            : "请先停止投屏或连接，再在手机上管理 Key 和查看离线示意。"
+        return SettingsSection("高德 Web 服务 Key", footer: phoneStreetFeedback ?? note, rows)
+    }
+
+    private func phoneStreetKeyGuidePage() -> SettingsPageController {
+        page("高德 Key 申请教程") {
+            [
+                SettingsSection("5 步申请", [
+                    .guide("1. 登录开放平台", icon: ("person.crop.circle", .systemBlue),
+                           "打开高德开放平台，登录后按页面提示完成个人开发者认证。"),
+                    .guide("2. 打开「我的应用」", icon: ("square.grid.2x2", .systemBlue),
+                           "在控制台进入「应用管理 › 我的应用」。"),
+                    .guide("3. 创建新应用", icon: ("plus.square", .systemBlue),
+                           "选择「创建新应用」，例如命名为 YadaFlow。"),
+                    .guide("4. 平台选「Web 服务」", icon: ("key.fill", .systemOrange),
+                           "在应用里点「添加 Key」，选择「Web 服务」。不要选 iOS、Android 或 Web 端（JS API）。"),
+                    .guide("5. 复制 Key 并保存", icon: ("doc.on.doc", .systemBlue),
+                           "从 Key 一栏复制 32 位字符串，回到「高德 Web 服务 Key」，点「添加 Key」并保存。不要填安全密钥。")
+                ]),
+                SettingsSection([
+                    .externalLink("打开高德开放平台申请指南", icon: ("safari", .systemTeal)) {
+                        guard let url = URL(string: "https://lbs.amap.com/api/webservice/gettingstarted") else { return }
+                        UIApplication.shared.open(url)
+                    },
+                    .guide("保存不等于已验证", icon: ("info.circle", .systemIndigo),
+                           "本页只保存 Key，不联网验证。主动选择高德搜索或算路时才调用已有服务；本版本不使用高德街道底图投屏。")
+                ])
+            ]
+        }
+    }
+
+    private func editPhoneStreetKey(clear: Bool) {
+        guard phoneStreetAvailable, let top = settingsNavigation?.topViewController,
+              top.presentedViewController == nil else { return }
+        let prompt = UIAlertController(title: clear ? "清除本机 Key？" : "高德 Web 服务 Key",
+            message: clear ? "清除骑行导航和本页共用的本机 Key。之后仍可使用 Apple 地图。"
+                           : "只填写 32 位 Web 服务 Key，不要粘贴网址或安全密钥。保存只存本机，不发出请求。",
+            preferredStyle: .alert)
+        prompt.addAction(UIAlertAction(title: "取消", style: .cancel) { [weak prompt] _ in
+            prompt?.textFields?.first?.text = nil
+        })
+        let commit = UIAlertAction(title: clear ? "清除" : "保存", style: clear ? .destructive : .default) {
+            [weak self, weak prompt] _ in
+            let field = prompt?.textFields?.first
+            let value = field?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            field?.text = nil
+            guard let self, self.phoneStreetAvailable else { return }
+            let ok: Bool
+            do {
+                if clear {
+                    try AmapRideKey.clear()
+                } else if AmapRideKey.acceptableConfiguration(value) {
+                    try AmapRideKey.save(value)
+                } else {
+                    throw AmapRideError.storage
+                }
+                ok = true
+            } catch {
+                ok = false
+            }
+            if ok { UserDefaults.standard.set(false, forKey: "navigationUseAmap") }
+            self.phoneStreetFeedback = ok ? nil : "操作未完成，请解锁手机并检查本机钥匙串后重试。"
+            self.reloadVisibleSettings()
+        }
+        if !clear {
+            commit.isEnabled = false
+            prompt.addTextField { field in
+                field.placeholder = "Web 服务 Key"
+                field.isSecureTextEntry = true
+                field.autocorrectionType = .no
+                field.spellCheckingType = .no
+                field.autocapitalizationType = .none
+                field.smartDashesType = .no
+                field.smartQuotesType = .no
+                field.keyboardType = .asciiCapable
+                field.addAction(UIAction { [weak field, weak commit] _ in
+                    let value = field?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    commit?.isEnabled = AmapRideKey.acceptableConfiguration(value)
+                }, for: .editingChanged)
+            }
+        }
+        prompt.addAction(commit)
+        top.present(prompt, animated: true)
+    }
+
+    @MainActor
+    private final class PhoneStreetFixture: NavStreetMapSource {
+        func frame(center: AmapRideCoordinate) async -> UIImage? {
+            // No real map data. The intersection aligns with the fixture turn 64 m north.
+            guard center.longitude == 0, center.latitude == 0 else { return nil }
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            format.opaque = true
+            return UIGraphicsImageRenderer(size: CGSize(width: 400, height: 256), format: format).image { context in
+                let g = context.cgContext
+                g.setFillColor(UIColor(red: 0.09, green: 0.14, blue: 0.20, alpha: 1).cgColor)
+                g.fill(CGRect(x: 0, y: 0, width: 400, height: 256))
+                let junction = 128 - CGFloat(64 / NavStaticMapPolicy.metersPerPixel(latitude: 0))
+                g.setFillColor(UIColor(red: 0.12, green: 0.29, blue: 0.28, alpha: 1).cgColor)
+                g.fill(CGRect(x: 77, y: junction + 13, width: 110, height: 58))
+                g.setStrokeColor(UIColor(white: 0.85, alpha: 0.24).cgColor)
+                for x: CGFloat in [64, 200, 309, 376] {
+                    g.setLineWidth(x == 200 ? 17 : 8)
+                    g.move(to: CGPoint(x: x, y: 0))
+                    g.addLine(to: CGPoint(x: x, y: 220))
+                    g.strokePath()
+                }
+                for y: CGFloat in [junction, 158, 210] {
+                    g.setLineWidth(y == junction ? 17 : 8)
+                    g.move(to: CGPoint(x: 0, y: y))
+                    g.addLine(to: CGPoint(x: 400, y: y))
+                    g.strokePath()
+                }
+                ("YadaFlow   /   虚构街区 · 非真实地图" as NSString).draw(at: CGPoint(x: 12, y: 226),
+                    withAttributes: [.font: UIFont.systemFont(ofSize: 15, weight: .semibold), .foregroundColor: UIColor.white])
+            }
+        }
+    }
+
+    private func phoneStreetPreviewPage() -> SettingsPageController {
+        let picture = UIImageView()
+        picture.contentMode = .scaleAspectFit
+        picture.clipsToBounds = true
+        picture.backgroundColor = .black
+        picture.layer.cornerRadius = 8
+        picture.heightAnchor.constraint(equalTo: picture.widthAnchor, multiplier: 384.0 / 800).isActive = true
+        picture.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        picture.accessibilityLabel = "五寸领航演示，虚构街区，示例路线在六十四米后右转"
+        picture.isAccessibilityElement = true
+        let preview = page("手机预览 · 离线示意") {
+            [SettingsSection("5 寸领航 · 虚构路线", footer: "全部为本地示例。不使用 Key、真实位置或地图服务，不会投屏。", [.view(picture)])]
+        }
+        let renderer = AeroNavDashboardRenderer(streetMapSource: PhoneStreetFixture())
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let output = UIGraphicsImageRenderer(size: CGSize(width: 800, height: 384), format: format)
+        let route = AmapRideMapSnapshot(origin: AmapRideCoordinate(longitude: 0, latitude: 0), remainingSeconds: 120,
+            passedPoints: [CGPoint(x: 0, y: -50), .zero],
+            upcomingPoints: [.zero, CGPoint(x: 0, y: 64), CGPoint(x: 120, y: 64)],
+            nextTurnPoint: CGPoint(x: 0, y: 64), nextManeuverMeters: 64, routeHeadingDegrees: 0,
+            secondaryTurn: nil, remainingMeters: 520, totalMeters: 570)
+        let cue = AmapRideCue(symbol: "arrow.turn.up.right", title: "右转", distance: "64 m", detail: "示例路")
+        let refresh: () -> Void = { [weak self, weak picture, weak renderer] in
+            guard self?.phoneStreetAvailable == true, let renderer, let picture, picture.window != nil else { return }
+            let frame = AeroNavDashboardRenderer.Frame(profile: .fiveInch, config: NavFirstConfig(),
+                light: false, time: ProcessInfo.processInfo.systemUptime,
+                speed: nil, needle: nil, actual: nil, limit: 60, parked: false,
+                fix: CLLocation(latitude: 0, longitude: 0), cue: cue, route: route, clock: "--:--",
+                heading: nil, distance: 0, elapsed: 0, maximum: 0, sprint: nil, forwardG: 0,
+                bms: nil, whPerKm: nil, media: nil)
+            picture.image = output.image { context in
+                context.cgContext.translateBy(x: 0, y: -48)
+                renderer.draw(in: context.cgContext, frame: frame)
+            }
+        }
+        preview.onDisplayed = {
+            renderer.streetFrameReady = refresh
+            refresh()
+        }
+        preview.onLeave = {
+            renderer.streetFrameReady = nil
+            renderer.stop()
+        }
+        return preview
+    }
+
+    private func navFirstPage() -> SettingsPageController {
+        page("导航设置") { [unowned self] in
+            let config = NavFirstConfig.saved
+            func menu(_ titles: [String], _ selected: Int?, change: @escaping (inout NavFirstConfig, Int) -> Void) -> ChoiceMenu {
+                let control = ChoiceMenu(items: titles)
+                control.selectedSegmentIndex = selected ?? 0
+                control.addAction(UIAction { [weak self, weak control] _ in
+                    guard let index = control?.selectedSegmentIndex, titles.indices.contains(index) else { return }
+                    var next = NavFirstConfig.saved
+                    change(&next, index)
+                    next.save()
+                    self?.reloadVisibleSettings()
+                }, for: .valueChanged)
+                return control
+            }
+            let modes = NavMapBackgroundMode.allCases
+            let kinds = NavWidgetKind.allCases
+            let presets: [SettingsRow] = NavWidgetPreset.allCases.map { preset in
+                var row = SettingsRow.action(preset.rawValue) { [weak self] in
+                    var next = NavFirstConfig.saved
+                    (next.slotA, next.slotB) = preset.slots
+                    next.save()
+                    self?.reloadVisibleSettings()
+                }
+                row.checked = { NavFirstConfig.saved.preset == preset }
+                return row
+            }
+            let model = self.selectedYadeaProfile
+            let area = YadeaDisplayAreaEditor(profile: model, area: model.navArea)
+            let sliders = area.labels.indices.map {
+                self.yadeaSliderRow(area.labels[$0], slider: area.sliders[$0], value: area.values[$0])
+            }
+            var sections = [
+                SettingsSection("领航", footer: "4.3 寸只显示 A 摘要。选中另一栏的组件会交换位置。", [
+                    .control("底图", menu(modes.map(\.title), modes.firstIndex(of: config.mapBgMode)) { $0.mapBgMode = modes[$1] }),
+                    .control("左栏 A", menu(kinds.map(\.title), kinds.firstIndex(of: config.slotA)) { $0.select(kinds[$1], forA: true) }),
+                    .control("右栏 B", menu(kinds.map(\.title), kinds.firstIndex(of: config.slotB)) { $0.select(kinds[$1], forA: false) })
+                ]),
+                self.phoneStreetSection(),
+                SettingsSection("组件预设", presets)
+            ]
+            if !self.running {
+                sections.append(SettingsSection("显示区域 · \(model.title)", footer: "按尺寸共用裁剪设置。5 寸上下各 48 像素已自动避让，滑块为额外边距。", [.view(area.preview)] + sliders + [
+                    .action("应用边距") { [weak self] in
+                        guard model.width - area.area.left - area.area.right >= 200,
+                              model.height - area.area.top - area.area.bottom >= 140 else {
+                            self?.alert("无法应用", "有效显示区域至少为 200 × 140 像素。")
+                            return
+                        }
+                        area.area.save(for: model)
+                        self?.reloadVisibleSettings()
+                    },
+                    .action("恢复领航默认边距") { [weak self] in
+                        model.navDefaultArea.save(for: model)
+                        self?.reloadVisibleSettings()
+                    }
+                ]))
+                let models: [SettingsRow] = YadeaInstrumentProfile.settingsOrder.map { profile in
+                    .action("雅迪 \(profile.navID) 寸") { [weak self] in
+                        do { try self?.applyNavPreset(YadeaVehiclePresetBundle(profile, defaults: true)) }
+                        catch { self?.alert("无法应用", error.localizedDescription) }
+                    }
+                }
+                sections.append(SettingsSection("内置车型", footer: "套用后切换到领航，恢复该尺寸默认边距、通勤组件和 Apple 地图，关闭 25 km/h 封顶，超速阈值设为 45 km/h。", models))
+                sections.append(SettingsSection("领航配置文件", [
+                    .action("导入 JSON") { [weak self] in
+                        guard let self else { return }
+                        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.json], asCopy: true)
+                        picker.delegate = self
+                        self.navPresetPicker = picker
+                        (self.settingsNavigation?.topViewController ?? self).present(picker, animated: true)
+                    },
+                    .action("导出当前配置") { [weak self] in
+                        guard let self else { return }
+                        do {
+                            let preset = YadeaVehiclePresetBundle(model)
+                            _ = try preset.validated()
+                            let file = FileManager.default.temporaryDirectory.appendingPathComponent("YadaFlow-Nav-\(model.navID).json")
+                            let encoder = JSONEncoder()
+                            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                            try encoder.encode(preset).write(to: file, options: .atomic)
+                            let picker = UIDocumentPickerViewController(forExporting: [file], asCopy: true)
+                            (self.settingsNavigation?.topViewController ?? self).present(picker, animated: true)
+                        } catch { self.alert("无法导出", error.localizedDescription) }
+                    }
+                ]))
+            }
+            return sections
+        }
+    }
+
+    private func importNavPreset(_ file: URL) {
+        do {
+            guard (try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) <= 65536 else {
+                throw YadeaVehiclePresetBundle.Invalid.schema
+            }
+            let preset = try JSONDecoder().decode(YadeaVehiclePresetBundle.self, from: Data(contentsOf: file))
+            try applyNavPreset(preset)
+        } catch is DecodingError {
+            alert("导入失败", "请检查领航 JSON 的字段、底图类型与组件名称。原配置已保留。")
+        } catch {
+            alert("导入失败", error.localizedDescription)
+        }
+    }
+
+    private func applyNavPreset(_ preset: YadeaVehiclePresetBundle) throws {
+        let (model, area) = try preset.validated()
+        guard !running, let index = YadeaInstrumentProfile.settingsOrder.firstIndex(of: model) else { return }
+        yadeaSizeControl.selectedSegmentIndex = index
+        yadeaSizeChanged()
+        area.save(for: model)
+        UserDefaults.standard.set(preset.speedCap25, forKey: "yadeaDashboardSpeedCap25")
+        var track = TrackV4Config.saved
+        track.overspeedThreshold = preset.speedLimit
+        track.save()
+        NavFirstConfig(mapBgMode: preset.mapBgMode, slotA: preset.slotA, slotB: preset.slotB).save()
+        yadeaDashboardStyleControl.selectedSegmentIndex = DashboardStyle.navFirst.segmentIndex
+        yadeaDashboardStyleChanged()
+        reloadVisibleSettings()
+        alert("已应用领航配置", preset.name)
+    }
+
 
     private func yadeaSideWidgetsPage() -> SettingsPageController {
         page("仪表小组件布局") { [unowned self] in
@@ -4912,7 +6317,7 @@ extension ReceiverViewController {
     }
 
     fileprivate func aboutPage() -> SettingsPageController {
-        page(CWL("关于")) { [unowned self] in
+        page(CWL("关于 YadaFlow")) { [unowned self] in
             [
                 SettingsSection([.view(self.aboutIdentityCard())]),
                 SettingsSection(self.aboutLinks())
@@ -4941,7 +6346,7 @@ extension ReceiverViewController {
         name.adjustsFontForContentSizeCategory = true
         name.accessibilityTraits.insert(.header)
         let version = UILabel()
-        version.text = CWL("版本 {1}（{2}）", [installedAppVersion, String(describing: info["CFBundleVersion"] as? String ?? "-")])
+        version.text = (CarWithinLanguage.isEnglish ? "Version " : "版本 ") + installedAppVersion
         version.font = .preferredFont(forTextStyle: .subheadline)
         version.textColor = .secondaryLabel
         version.adjustsFontForContentSizeCategory = true
@@ -4968,6 +6373,28 @@ extension ReceiverViewController {
 
 extension ReceiverViewController: UIDocumentPickerDelegate {
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        if controller === navPresetPicker {
+            navPresetPicker = nil
+            guard let url = urls.first else { return }
+            let apply = { [weak self] in self?.importNavPreset(url) }
+            if controller.presentingViewController != nil {
+                controller.dismiss(animated: true) { apply() }
+            } else {
+                DispatchQueue.main.async { apply() }
+            }
+            return
+        }
+        if controller === vehiclePresetPicker {
+            vehiclePresetPicker = nil
+            guard let url = urls.first else { return }
+            let presentImport: () -> Void = { [weak self] in self?.importVehiclePresetFile(url) }
+            if controller.presentingViewController != nil {
+                controller.dismiss(animated: true, completion: presentImport)
+            } else {
+                DispatchQueue.main.async(execute: presentImport)
+            }
+            return
+        }
         guard let url = urls.first, !running else { return }
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
@@ -4994,6 +6421,78 @@ extension ReceiverViewController: UIDocumentPickerDelegate {
         }
     }
 }
+
+#if !targetEnvironment(macCatalyst)
+private final class VehiclePresetQRScanner: UIViewController, DataScannerViewControllerDelegate {
+    private let scanner = DataScannerViewController(recognizedDataTypes: [.barcode(symbologies: [.qr])],
+                                                    isGuidanceEnabled: true)
+    private let onLink: (String) -> Void
+    private let onUnavailable: () -> Void
+    private var finished = false
+
+    init(onLink: @escaping (String) -> Void, onUnavailable: @escaping () -> Void) {
+        self.onLink = onLink
+        self.onUnavailable = onUnavailable
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { return nil }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = CWL("扫描预设二维码")
+        navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .cancel, target: self, action: #selector(cancel))
+        scanner.delegate = self
+        addChild(scanner)
+        view.addSubview(scanner.view)
+        scanner.view.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            scanner.view.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            scanner.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            scanner.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            scanner.view.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        ])
+        scanner.didMove(toParent: self)
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        guard !finished else { return }
+        do { try scanner.startScanning() }
+        catch { finish(onUnavailable) }
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        scanner.stopScanning()
+        super.viewWillDisappear(animated)
+    }
+
+    func dataScanner(_ dataScanner: DataScannerViewController, didAdd addedItems: [RecognizedItem], allItems: [RecognizedItem]) {
+        for item in addedItems {
+            guard case .barcode(let barcode) = item, let text = barcode.payloadStringValue,
+                  URL(string: text)?.host?.lowercased() == "github.com"
+                    || text.lowercased().hasPrefix("github.com/") else { continue }
+            let onLink = onLink
+            finish { onLink(text) }
+            return
+        }
+    }
+
+    func dataScanner(_ dataScanner: DataScannerViewController, becameUnavailableWithError error: DataScannerViewController.ScanningUnavailable) {
+        finish(onUnavailable)
+    }
+
+    @objc private func cancel() { finish() }
+
+    private func finish(_ completion: (() -> Void)? = nil) {
+        guard !finished else { return }
+        finished = true
+        scanner.stopScanning()
+        dismiss(animated: true, completion: completion)
+    }
+}
+#endif
+
 
 extension ReceiverViewController: UIAdaptivePresentationControllerDelegate {
     func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {

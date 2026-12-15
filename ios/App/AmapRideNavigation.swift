@@ -2,6 +2,7 @@ import CoreGraphics
 import CoreLocation
 import Foundation
 import Security
+import MapKit
 
 struct AmapRidePlace {
     let name: String
@@ -12,16 +13,22 @@ struct AmapRidePlace {
 struct AmapRideSecondaryTurn: Equatable {
     let symbol: String
     let distance: String
+    let title: String
+    let road: String
 }
 
 struct AmapRideMapSnapshot: Equatable {
+    let origin: AmapRideCoordinate
+    let remainingSeconds: Double?
     let passedPoints: [CGPoint]
     let upcomingPoints: [CGPoint]
     let nextTurnPoint: CGPoint?
+    let nextManeuverMeters: Double?
     let routeHeadingDegrees: Double
     let secondaryTurn: AmapRideSecondaryTurn?
     let remainingMeters: Double
     let totalMeters: Double
+    var routeID = UUID()
 }
 
 struct AmapRideCue: Equatable {
@@ -37,7 +44,7 @@ struct AmapRideCue: Equatable {
     static let retry = Self(symbol: "exclamationmark.circle", title: "路线待恢复", distance: "", detail: "检查蜂窝数据")
 }
 
-struct AmapRideCoordinate {
+struct AmapRideCoordinate: Equatable {
     let longitude: Double
     let latitude: Double
 
@@ -103,7 +110,7 @@ enum AmapRideError: LocalizedError {
         switch self {
         case .storage: return "无法访问本机钥匙串。请解锁 iPhone 后重试。"
         case .response: return "高德服务响应异常，请重试。"
-        case .noRoute: return "高德没有返回可用的电动自行车路线。"
+        case .noRoute: return "未找到可用骑行路线，请尝试其他目的地或导航服务。"
         case .service(let code):
             if ["10001", "10002", "10009", "10013"].contains(code) {
                 return "高德 Key 无效或未开通所需服务。请核对 Web 服务 Key（\(code)）。"
@@ -119,6 +126,27 @@ enum AmapRideKey {
         kSecAttrService as String: (Bundle.main.bundleIdentifier ?? "YadaFlow") + ".amap",
         kSecAttrAccount as String: "web-service"
     ]
+
+    enum ConfigurationState { case empty, saved, unavailable }
+
+    static var configurationState: ConfigurationState {
+        switch SecItemCopyMatching(query as CFDictionary, nil) {
+        case errSecSuccess: return .saved
+        case errSecItemNotFound: return .empty
+        default: return .unavailable
+        }
+    }
+
+    static func acceptableConfiguration(_ value: String) -> Bool {
+        value.utf8.count == 32 && value.utf8.allSatisfy {
+            (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0)
+        }
+    }
+
+    static func clear() throws {
+        let status = SecItemDelete(query as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw AmapRideError.storage }
+    }
 
     static func load() throws -> String? {
         var item: [String: Any] = query
@@ -157,6 +185,17 @@ struct AmapRideService {
     let key: String
 
     func search(_ keyword: String, near origin: AmapRideCoordinate) async throws -> [AmapRidePlace] {
+        if key.isEmpty {
+            let request = MKLocalSearch.Request()
+            request.naturalLanguageQuery = keyword
+            request.region = MKCoordinateRegion(center: origin.mapCoordinate, latitudinalMeters: 30000, longitudinalMeters: 30000)
+            let response = try await MKLocalSearch(request: request).start()
+            return response.mapItems.prefix(8).map {
+                AmapRidePlace(name: $0.name ?? keyword, address: $0.placemark.title ?? "",
+                              coordinate: AmapRideCoordinate(longitude: $0.placemark.coordinate.longitude,
+                                                             latitude: $0.placemark.coordinate.latitude))
+            }
+        }
         let common = ["keywords": keyword, "page_size": "6"]
         let local = try await request("place/around", common.merging([
             "location": origin.query, "radius": "30000", "sortrule": "weight"
@@ -167,14 +206,43 @@ struct AmapRideService {
     }
 
     func route(from origin: AmapRideCoordinate, to place: AmapRidePlace) async throws -> AmapRideRoute {
+        if key.isEmpty {
+            let request = MKDirections.Request()
+            request.source = MKMapItem(placemark: MKPlacemark(coordinate: origin.mapCoordinate))
+            request.destination = MKMapItem(placemark: MKPlacemark(coordinate: place.coordinate.mapCoordinate))
+            // MKDirectionsTransportTypeCycling (iOS 14+), named in the Xcode 26 SDK.
+            request.transportType = MKDirectionsTransportType(rawValue: 1 << 3)
+            let response = try await MKDirections(request: request).calculate()
+            guard let route = response.routes.first else { throw AmapRideError.noRoute }
+            let legs = route.steps.filter { $0.polyline.pointCount > 1 }
+            var steps: [[String: Any]] = []
+            for (index, leg) in legs.enumerated() {
+                let line = leg.polyline
+                var points = [CLLocationCoordinate2D](repeating: CLLocationCoordinate2D(), count: line.pointCount)
+                line.getCoordinates(&points, range: NSRange(location: 0, length: line.pointCount))
+                let next = index + 1 < legs.count ? legs[index + 1].instructions : ""
+                let path = points.map { AmapRideCoordinate(longitude: $0.longitude, latitude: $0.latitude).query }.joined(separator: ";")
+                steps.append(["polyline": path, "instruction": next, "road": next])
+            }
+            guard let result = AmapRideRoute(steps: steps, duration: route.expectedTravelTime) else { throw AmapRideError.noRoute }
+            return result
+        }
         let result = try await request("direction/electrobike", [
-            "origin": origin.query, "destination": place.coordinate.query, "show_fields": "navi,polyline"
+            "origin": origin.query, "destination": place.coordinate.query, "show_fields": "navi,polyline,cost"
         ])
         let route = result["route"] as? [String: Any]
         let paths = route?["paths"] as? [[String: Any]]
         guard let steps = paths?.first?["steps"] as? [[String: Any]],
-              let route = AmapRideRoute(steps: steps) else { throw AmapRideError.noRoute }
+              let path = paths?.first,
+              let route = AmapRideRoute(steps: steps, duration: Self.duration(path)) else { throw AmapRideError.noRoute }
         return route
+    }
+
+    private static func duration(_ path: [String: Any]) -> Double? {
+        let value = (path["cost"] as? [String: Any])?["duration"] ?? path["duration"]
+        let seconds = (value as? NSNumber)?.doubleValue ?? (value as? String).flatMap(Double.init)
+        guard let seconds, (1...604800).contains(seconds) else { return nil }
+        return seconds
     }
 
     private static func places(in result: [String: Any]) -> [AmapRidePlace] {
@@ -208,6 +276,7 @@ struct AmapRideService {
 }
 
 struct AmapRideRoute {
+    private let routeID = UUID()
     private struct Segment {
         let origin: AmapRideCoordinate
         let x: Double
@@ -227,7 +296,10 @@ struct AmapRideRoute {
     private var turns: [Turn] = []
     private(set) var length = 0.0
 
-    init?(steps: [[String: Any]]) {
+    private let duration: Double?
+
+    init?(steps: [[String: Any]], duration: Double? = nil) {
+        self.duration = duration
         for step in steps {
             let points = (step["polyline"] as? String ?? "").split(separator: ";")
                 .compactMap { AmapRideCoordinate(String($0)) }
@@ -282,12 +354,14 @@ struct AmapRideRoute {
                            detail: turn.road.isEmpty ? destination : turn.road)
     }
 
-    func snapshot(at progress: Double, range: Double = 250) -> AmapRideMapSnapshot? {
+    func snapshot(at progress: Double, anchor: AmapRideCoordinate, range: Double = 250) -> AmapRideMapSnapshot? {
         guard let originInfo = pointAndHeading(at: progress) else { return nil }
-        let rider = originInfo.point
+        let rider = anchor
+        let offset = originInfo.point.offset(from: rider)
+        let split = CGPoint(x: offset.x, y: offset.y)
 
         var passed: [CGPoint] = []
-        var upcoming: [CGPoint] = [CGPoint.zero]
+        var upcoming: [CGPoint] = [split]
 
         func appendPoint(_ pt: CGPoint, to array: inout [CGPoint]) {
             if let last = array.last, hypot(pt.x - last.x, pt.y - last.y) < 2.5 { return }
@@ -309,19 +383,23 @@ struct AmapRideRoute {
                 appendPoint(p1, to: &upcoming)
             } else {
                 appendPoint(p0, to: &passed)
-                appendPoint(.zero, to: &passed)
+                appendPoint(split, to: &passed)
                 appendPoint(p1, to: &upcoming)
             }
         }
-        if !passed.isEmpty, let last = passed.last, hypot(last.x, last.y) >= 0.5 {
-            passed.append(.zero)
+        if !passed.isEmpty, let last = passed.last, hypot(last.x - split.x, last.y - split.y) >= 0.5 {
+            passed.append(split)
         }
 
         var nextTurnPoint: CGPoint?
+        var nextManeuverMeters: Double?
         var secondaryTurn: AmapRideSecondaryTurn?
         if let idx = turns.firstIndex(where: { $0.at + 6 >= progress }) {
             let currentTurn = turns[idx]
             let distToCurrent = max(0, currentTurn.at - progress)
+            if currentTurn.symbol != "flag.checkered" {
+                nextManeuverMeters = distToCurrent
+            }
             if distToCurrent <= range, let turnInfo = pointAndHeading(at: currentTurn.at) {
                 let off = turnInfo.point.offset(from: rider)
                 nextTurnPoint = CGPoint(x: off.x, y: off.y)
@@ -331,19 +409,25 @@ struct AmapRideRoute {
                 let gap = max(0, nextTurn.at - currentTurn.at)
                 secondaryTurn = AmapRideSecondaryTurn(
                     symbol: nextTurn.symbol,
-                    distance: Self.formatCompactDistance(gap)
+                    distance: Self.formatCompactDistance(gap),
+                    title: nextTurn.label,
+                    road: nextTurn.road
                 )
             }
         }
 
         return AmapRideMapSnapshot(
+            origin: rider,
+            remainingSeconds: duration.map { $0 * max(0, length - progress) / max(1, length) },
             passedPoints: passed,
             upcomingPoints: upcoming,
             nextTurnPoint: nextTurnPoint,
+            nextManeuverMeters: nextManeuverMeters,
             routeHeadingDegrees: originInfo.headingDegrees,
             secondaryTurn: secondaryTurn,
             remainingMeters: max(0, length - progress),
-            totalMeters: max(1, length)
+            totalMeters: max(1, length),
+            routeID: routeID
         )
     }
 
@@ -389,10 +473,25 @@ struct AmapRideRoute {
 final class AmapRideNavigation {
     private(set) var cue: AmapRideCue = .idle
     private(set) var destination: AmapRidePlace?
-    var isFollowing: Bool { route != nil && !arrived }
-    var mapSnapshot: AmapRideMapSnapshot? {
-        guard let route, !arrived else { return nil }
-        return route.snapshot(at: progress)
+    // Discard the previous road and turn geometry while a replacement route is pending.
+    var isFollowing: Bool { route != nil && !arrived && planTask == nil && cue != .offRoute }
+    private static func isCurrent(_ fix: CLLocation) -> Bool {
+        CLLocationCoordinate2DIsValid(fix.coordinate) && (0...40).contains(fix.horizontalAccuracy)
+            && (-2...5).contains(-fix.timestamp.timeIntervalSinceNow)
+    }
+    func mapSnapshot(for fix: CLLocation) -> AmapRideMapSnapshot? {
+        guard isFollowing, let route, Self.isCurrent(fix) else { return nil }
+        var position = fix.coordinate
+        let age = -fix.timestamp.timeIntervalSinceNow
+        if (0...1.2).contains(age), (1.5...18).contains(fix.speed),
+           (0...15).contains(fix.horizontalAccuracy), (0..<360).contains(fix.course),
+           (0...25).contains(fix.courseAccuracy) {
+            let d = min(6, fix.speed * min(0.6, age + 0.08))
+            let radians = fix.course * .pi / 180
+            position.latitude += d * cos(radians) / 111195
+            position.longitude += d * sin(radians) / (111195 * max(0.1, cos(position.latitude * .pi / 180)))
+        }
+        return route.snapshot(at: progress, anchor: AmapRideCoordinate(gps: position))
     }
     private var service: AmapRideService?
     private var route: AmapRideRoute?
@@ -422,7 +521,7 @@ final class AmapRideNavigation {
     }
 
     func update(_ fix: CLLocation) {
-        guard let destination, planTask == nil, !arrived, (0...40).contains(fix.horizontalAccuracy) else { return }
+        guard Self.isCurrent(fix), let destination, planTask == nil, !arrived else { return }
         let point = AmapRideCoordinate(gps: fix.coordinate)
         guard let route,
               let match = route.nearest(to: point, progress: progress),
@@ -465,7 +564,7 @@ final class AmapRideNavigation {
                 guard !Task.isCancelled, let self else { return }
                 self.route = nil
                 self.cue = AmapRideCue(symbol: AmapRideCue.retry.symbol, title: AmapRideCue.retry.title,
-                                       distance: "", detail: (error as? AmapRideError)?.localizedDescription ?? AmapRideCue.retry.detail)
+                                       distance: "", detail: (error as? AmapRideError)?.localizedDescription ?? (service.key.isEmpty ? "Apple 骑行路线不可用，请重试或切换高德" : AmapRideCue.retry.detail))
                 self.planTask = nil
             }
         }

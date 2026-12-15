@@ -16,6 +16,12 @@ BigInt v5.4.0, commit 88071df9f27361b52d92f9acea85e8b658af8183
 https://github.com/attaswift/BigInt
 Unmodified Swift sources vendored under Sources/TDSCarKitCore/Vendor/BigInt.
 MIT license preserved in ThirdParty/BigInt-LICENSE.md.
+
+Vehicle preset import, update checks, the declared projection engine, and the
+compatible samples adapt CarWithin v1.1.1 under AGPL-3.0.
+https://github.com/xmz28/CarWithin/commit/f02e62e9147ea91a66d5c475374c301395498488
+The YadaFlow integration uses the existing output menu and session lifecycle.
+
 PairSetup.swift adapts PlayPort PairSetup.kt and Srp6a.kt under GPL-3.0-or-later.
 
 ScreenStream.swift, CarPlayMediaSession.swift, CarPlayInfo.swift and MediaTiming

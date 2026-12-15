@@ -13,14 +13,24 @@ android {
         applicationId = "com.jia387912193.yadeadash.android"
         minSdk = 26
         targetSdk = 36
-        versionCode = 11
-        versionName = "1.0.3"
+        versionCode = 17
+        versionName = "1.0.4"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildTypes {
+        // Keep the UI review install separate from the owner’s release and its app data.
+        debug {
+            applicationIdSuffix = ".r4apreview"
+        }
         release {
+            isDebuggable = false
+            // Historical production builds use the existing project certificate.
+            // No fallback signer: signing is enabled only by the verified local workflow.
+            if (providers.gradleProperty("yadaVerifiedSigner").orNull == "true") {
+                signingConfig = signingConfigs.getByName("debug")
+            }
             optimization {
                 enable = false
             }

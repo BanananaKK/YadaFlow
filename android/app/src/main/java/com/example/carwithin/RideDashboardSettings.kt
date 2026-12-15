@@ -98,6 +98,9 @@ internal data class RideDashboardSettings(
     val right: RideSide = layout.right,
     val autoBms: Boolean = layout == RideLayout.COMMUTE,
     val showMusic: Boolean = false,
+    val theme: RideTheme = RideTheme.M_POWER,
+    val nav: NavConfig = NavConfig(),
+    val track: TrackConfig = TrackConfig(),
 ) {
     fun withPreset(preset: RideLayout) = if (preset == RideLayout.CUSTOM) copy(layout = preset)
         else copy(layout = preset, left = preset.left, right = preset.right, autoBms = preset == RideLayout.COMMUTE)

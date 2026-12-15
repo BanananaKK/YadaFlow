@@ -56,7 +56,7 @@ import androidx.compose.ui.unit.sp
 
 internal enum class CastMode(val title: String, val subtitle: String) {
     CARLIFE("本机 CarLife", "高德/百度导航与音乐"),
-    RIDE("M Power 表盘", "大字时速与运动仪表"),
+    RIDE("骑行表盘", "M Power、领航与 F1"),
 }
 
 internal enum class HomeStage(val badge: String) {
@@ -151,7 +151,7 @@ internal fun QuickStepsDialog(onDismiss: () -> Unit) {
     val steps = listOf(
         "1. 优先扫描 WLAN 直连仪表" to "打开仪表投屏等待界面，在 YadaFlow 首页直接点击「扫描 WLAN 直连」并选择搜到的仪表。",
         "2. 备用：使用已加入的仪表 Wi-Fi" to "若直连搜不到，可先用「雅迪智行」开启投屏连上仪表 Wi-Fi（此时不划掉智行），再点「使用已加入 Wi-Fi」握手。",
-        "3. 二选一启动投屏画面" to "在「本机 CarLife」和「M Power 表盘」中任选其一，点击底部主按钮开始投屏。",
+        "3. 二选一启动投屏画面" to "在「本机 CarLife」和「骑行表盘」中任选其一，点击底部主按钮开始投屏。",
         "4. 上屏后再划掉雅迪智行" to "确认仪表出现画面后，若此前打开过「雅迪智行」，上滑彻底划掉其后台，避免抢连闪屏。",
     )
     AlertDialog(
@@ -570,7 +570,7 @@ internal fun MusicPermissionSheet(
                 ) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text("1. 开启「在表盘显示歌曲」", fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                        Text("开启后才会在 M Power 仪表盘同步曲名与歌手", fontSize = 12.5.sp, color = colors.onSurfaceVariant)
+                        Text("开启后，支持音乐组件的表盘可同步曲名与歌手", fontSize = 12.5.sp, color = colors.onSurfaceVariant)
                     }
                     Switch(checked = showMusicEnabled, onCheckedChange = onToggleShowMusic)
                 }

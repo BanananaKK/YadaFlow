@@ -172,6 +172,8 @@ class ProjectionService : Service() {
                     right = right,
                     autoBms = settings.getBoolean("ride_auto_bms", preset == RideLayout.COMMUTE && right == preset.right),
                     showMusic = settings.getBoolean("ride_music", false),
+                    theme = settings.rideEnum("ride_theme", RideTheme.M_POWER),
+                    nav = NavConfig.load(settings), track = TrackConfig.load(settings),
                 ))
         }
         yadeaWifi = YadeaWifi(getSystemService(ConnectivityManager::class.java),
@@ -496,6 +498,9 @@ class ProjectionService : Service() {
             .putString("ride_fusion", value.fusion.name)
             .putBoolean("ride_music", value.showMusic)
             .putBoolean("ride_auto_bms", value.autoBms)
+        editor.putString("ride_theme", value.theme.name)
+        value.nav.save(editor)
+        value.track.save(editor)
         value.left.save(editor, "left")
         value.right.save(editor, "right")
         editor.apply()
@@ -518,12 +523,12 @@ class ProjectionService : Service() {
     }
 
     internal fun drawRidePreview(canvas: Canvas) {
-        dashboardFrame?.draw(canvas)
+        dashboardFrame?.draw(canvas, phoneModel = state.value.model)
     }
 
     private fun rideDashboard(): YadeaRideDashboard =
         dashboardFrame ?: YadeaRideDashboard(this, { state.value.rideSettings },
-            rideNavigation::onFix, { rideNavigation.cue },
+            rideNavigation::onFix, rideNavigation::display,
             { if (bmsClient.isInitialized()) battery.freshReading() else null }).also {
             dashboardFrame = it
             it.refreshSettings()
@@ -644,6 +649,7 @@ class ProjectionService : Service() {
             InstrumentRideFrameSource(model, models.associateWith { outputModel ->
                 renderer.asFrameSource(
                     instrument = true,
+                    outputModel = outputModel,
                     targetWidth = outputModel.profile.width(),
                     targetHeight = outputModel.profile.height(),
                     displayArea = displayArea(outputModel),

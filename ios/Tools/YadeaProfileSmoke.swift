@@ -41,10 +41,10 @@ struct YadeaProfileSmoke {
         precondition(invalid == seven.fallback)
         precondition(five.defaultDisplayArea == .init() && seven.defaultDisplayArea == .init())
         let sixDefault = six.defaultDisplayArea
-        precondition(sixDefault.viewport(profile: six, width: 960, height: 384) == CGRect(x: 0, y: 40, width: 960, height: 288))
+        precondition(sixDefault.viewport(profile: six, width: 960, height: 384) == CGRect(x: 12, y: 8, width: 936, height: 368))
         let negotiatedArea = sixDefault.viewport(profile: six, width: 800, height: 384)
-        precondition(abs(negotiatedArea.minX) < 0.0001 && abs(negotiatedArea.minY - 65.3333333333) < 0.0001)
-        precondition(abs(negotiatedArea.width - 800) < 0.0001 && abs(negotiatedArea.height - 240) < 0.0001)
+        precondition(abs(negotiatedArea.minX - 10) < 0.0001 && abs(negotiatedArea.minY - 38.6666666667) < 0.0001)
+        precondition(abs(negotiatedArea.width - 780) < 0.0001 && abs(negotiatedArea.height - 306.6666666667) < 0.0001)
         let constrained = YadeaDisplayArea(left: 9_999, right: 9_999, top: -9, bottom: 9_999).bounded(for: five)
         precondition(constrained == .init(left: 736, right: 0, top: 0, bottom: 320))
         let domain = "YadeaProfileSmoke-\(UUID().uuidString)"

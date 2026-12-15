@@ -226,10 +226,7 @@ struct ReleaseDetailView: View {
                     Label(status, systemImage: automatic ? "arrow.down.circle" : "info.circle")
                         .font(.subheadline.weight(.medium)).foregroundStyle(.blue)
                     Text("YadaFlow \(release.version)").font(.title2.bold())
-                    if let update = release.update {
-                        Text(CWL("发布构建 {1}", [String(describing: update.build)])).font(.subheadline).foregroundStyle(.secondary)
-                    }
-                    Text(CWL("当前安装 {1}（{2}）", [String(describing: installed), String(describing: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "-")]))
+                    Text(CWL("当前安装") + " " + String(describing: installed))
                         .font(.subheadline).foregroundStyle(.secondary)
                     if let date = release.published_at {
                         Text(date, style: .date).font(.subheadline).foregroundStyle(.secondary)
