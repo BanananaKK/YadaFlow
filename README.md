@@ -8,8 +8,8 @@
 
 <p align="center">
   <a href="https://github.com/BanananaKK/YadaFlow/stargazers"><img alt="GitHub Stars" src="https://img.shields.io/github/stars/BanananaKK/YadaFlow?style=flat-square&amp;logo=github&amp;label=Stars&amp;color=F5A623"></a>
-  <a href="https://github.com/BanananaKK/YadaFlow/releases/tag/YadaFlow_iOS_1.0.3"><img alt="iOS 16.0+" src="https://img.shields.io/badge/iOS-16.0%2B-147CE5?style=flat-square&amp;logo=apple"></a>
-  <a href="https://github.com/BanananaKK/YadaFlow/releases/tag/YadaFlow_Android_1.0.4"><img alt="Android 8.0+" src="https://img.shields.io/badge/Android-8.0%2B-159A65?style=flat-square&amp;logo=android&amp;logoColor=white"></a>
+  <a href="https://github.com/BanananaKK/YadaFlow/releases/tag/YadaFlow_iOS_1.0.4"><img alt="iOS 16.0+" src="https://img.shields.io/badge/iOS-16.0%2B-147CE5?style=flat-square&amp;logo=apple"></a>
+  <a href="https://github.com/BanananaKK/YadaFlow/releases/tag/YadaFlow_Android_1.0.5"><img alt="Android 8.0+" src="https://img.shields.io/badge/Android-8.0%2B-159A65?style=flat-square&amp;logo=android&amp;logoColor=white"></a>
   <a href="#bms"><img alt="蓝牙 BMS 只读" src="https://img.shields.io/badge/BMS-Read%20Only-0891B2?style=flat-square&amp;logo=bluetooth&amp;logoColor=white"></a>
   <a href="#credits"><img alt="AGPL-3.0-only" src="https://img.shields.io/badge/License-AGPL--3.0--only-6955C6?style=flat-square"></a>
 </p>
@@ -26,8 +26,8 @@
 
 | 平台 | 最新版本与更新说明 | GitHub 下载 | 系统要求 |
 | --- | --- | --- | --- |
-| iOS | [1.0.3](https://github.com/BanananaKK/YadaFlow/releases/tag/YadaFlow_iOS_1.0.3) | [下载 IPA](https://github.com/BanananaKK/YadaFlow/releases/download/YadaFlow_iOS_1.0.3/YadaFlow-iOS-1.0.3.ipa) | iOS 16.0+ · arm64 |
-| Android | [1.0.4](https://github.com/BanananaKK/YadaFlow/releases/tag/YadaFlow_Android_1.0.4) | [下载 APK](https://github.com/BanananaKK/YadaFlow/releases/download/YadaFlow_Android_1.0.4/YadaFlow-Android-1.0.4.apk) | Android 8.0+ |
+| iOS | [1.0.4](https://github.com/BanananaKK/YadaFlow/releases/tag/YadaFlow_iOS_1.0.4) | [下载 IPA](https://github.com/BanananaKK/YadaFlow/releases/download/YadaFlow_iOS_1.0.4/YadaFlow-iOS-1.0.4.ipa) | iOS 16.0+ · arm64 |
+| Android | [1.0.5](https://github.com/BanananaKK/YadaFlow/releases/tag/YadaFlow_Android_1.0.5) | [下载 APK](https://github.com/BanananaKK/YadaFlow/releases/download/YadaFlow_Android_1.0.5/YadaFlow-Android-1.0.5.apk) | Android 8.0+ |
 
 <!-- downloads:end -->
 
@@ -252,6 +252,15 @@ YadaFlow 基于 [CarWithin](https://github.com/xmz28/CarWithin)，CarWithin 基�
 | [NinebotEnhance](https://github.com/wx9614-cell/NinebotEnhance) · [micro-ecc](https://github.com/kmackay/micro-ecc) · [Bouncy Castle](https://www.bouncycastle.org/) | 电岭电量计协议适配和相关加密运算 |
 
 也感谢提供仪表尺寸、固件版本、连接日志和实车反馈的车友。不同车型的画面裁切和连接问题，离不开这些具体的测试记录。
+
+<a id="disclaimer"></a>
+开源许可与免责声明
+- 开源许可：YadaFlow 的原创代码遵循 AGPL-3.0-only 开源许可。复制、修改、分发或通过网络提供修改版本时，应遵守适用的开源许可义务，包括保留版权、署名、许可声明及按许可要求提供相应源码。第三方代码与素材遵循各自许可。
+- 品牌与二次分发：开源代码不意味着授予 YadaFlow 名称、标志及应用图标的商标或品牌使用权。修改版与第三方重打包版本应明确标注为非官方衍生版本，避免使用足以造成混淆的名称、图标和宣传表述。本项目的公开更新以本仓库及 README 所列发布渠道为准。
+- 第三方知识产权：雅迪、Apple、CarPlay、CarLife 及各仪表主题参考的品牌、商标、标识和第三方素材，其相关权利归各自权利人所有。YadaFlow 为独立开源项目，与上述品牌无官方合作、授权或背书关系；项目开源许可不自动转授第三方商标、角色或美术素材的权利。
+- 骑行安全：YadaFlow 仅用于辅助显示与投屏，不替代原车仪表、安全提示或驾驶判断。车速、电量、里程及其他行车信息可能受到定位、蓝牙、设备兼容性和网络状况影响，请以原车仪表及实际道路情况为准。骑行中请遵守交通法规，不操作手机。
+- 兼容性与责任：软件按原样提供，不保证适配所有车型、固件、系统和第三方设备。使用前请确认设备兼容性，并在停车状态下完成连接、校准和测试。免责声明与责任限制依适用法律及 AGPL-3.0 第 15、16 条执行，不影响法律规定不得排除的权利与责任。
+<a id="support"></a>
 
 <a id="support"></a>
 ## 请喝咖啡
