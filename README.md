@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="https://github.com/BanananaKK/YadaFlow/stargazers"><img alt="GitHub Stars" src="https://img.shields.io/github/stars/BanananaKK/YadaFlow?style=flat-square&amp;logo=github&amp;label=Stars&amp;color=F5A623"></a>
-  <a href="https://github.com/BanananaKK/YadaFlow/releases/tag/YadaFlow_iOS_1.0.3"><img alt="iOS 16.0+" src="https://img.shields.io/badge/iOS-16.0%2B-147CE5?style=flat-square&amp;logo=apple"></a>
+  <a href="https://github.com/BanananaKK/YadaFlow/releases/tag/YadaFlow_iOS_1.0.4"><img alt="iOS 16.0+" src="https://img.shields.io/badge/iOS-16.0%2B-147CE5?style=flat-square&amp;logo=apple"></a>
   <a href="https://github.com/BanananaKK/YadaFlow/releases/tag/YadaFlow_Android_1.0.4"><img alt="Android 8.0+" src="https://img.shields.io/badge/Android-8.0%2B-159A65?style=flat-square&amp;logo=android&amp;logoColor=white"></a>
   <a href="#bms"><img alt="蓝牙 BMS 只读" src="https://img.shields.io/badge/BMS-Read%20Only-0891B2?style=flat-square&amp;logo=bluetooth&amp;logoColor=white"></a>
   <a href="#credits"><img alt="AGPL-3.0-only" src="https://img.shields.io/badge/License-AGPL--3.0--only-6955C6?style=flat-square"></a>
@@ -26,7 +26,7 @@
 
 | 平台 | 最新版本与更新说明 | GitHub 下载 | 系统要求 |
 | --- | --- | --- | --- |
-| iOS | [1.0.3](https://github.com/BanananaKK/YadaFlow/releases/tag/YadaFlow_iOS_1.0.3) | [下载 IPA](https://github.com/BanananaKK/YadaFlow/releases/download/YadaFlow_iOS_1.0.3/YadaFlow-iOS-1.0.3.ipa) | iOS 16.0+ · arm64 |
+| iOS | [1.0.4](https://github.com/BanananaKK/YadaFlow/releases/tag/YadaFlow_iOS_1.0.4) | [下载 IPA](https://github.com/BanananaKK/YadaFlow/releases/download/YadaFlow_iOS_1.0.4/YadaFlow-iOS-1.0.4.ipa) | iOS 16.0+ · arm64 |
 | Android | [1.0.4](https://github.com/BanananaKK/YadaFlow/releases/tag/YadaFlow_Android_1.0.4) | [下载 APK](https://github.com/BanananaKK/YadaFlow/releases/download/YadaFlow_Android_1.0.4/YadaFlow-Android-1.0.4.apk) | Android 8.0+ |
 
 <!-- downloads:end -->
