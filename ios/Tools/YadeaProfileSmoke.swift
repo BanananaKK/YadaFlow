@@ -11,9 +11,14 @@ struct YadeaProfileSmoke {
         precondition(YadeaInstrumentProfile.settingsOrder == [compact, five, six, seven])
         precondition(five.rawValue == 0 && six.rawValue == 1)
         precondition(seven.rawValue == 2 && compact.rawValue == 3)
-        precondition(compact.width == 480 && compact.height == 272 && compact.sourceHeight == 272)
-        precondition(five.width == 800 && five.height == 384 && five.sourceHeight == 384)
-        precondition(six.sourceHeight == 384 && seven.sourceHeight == 448)
+        precondition(compact.width == 480 && compact.height == 272 && compact.sourceHeight() == 272)
+        precondition(five.width == 800 && five.height == 384 && five.sourceHeight() == 384)
+        precondition(six.sourceHeight() == 384 && seven.sourceHeight() == 448)
+        precondition(five.sourceHeight(useFiveInch480: true) == 480 && five.fallback.height == 384)
+        for profile in [compact, six, seven] {
+            precondition(profile.sourceHeight(useFiveInch480: true) == profile.height)
+        }
+        checkFraming()
         precondition(five.cardWidth == 222 && five.headerRightEdge == 772 && !five.isWide)
         precondition(compact.cardWidth == five.cardWidth && compact.headerRightEdge == five.headerRightEdge && !compact.isWide)
         let compactSize = YadeaProtocol.parseNavDisplayConfig([1, 224, 1, 16, 0, 0, 0, 10], fallback: five.fallback)
@@ -56,5 +61,25 @@ struct YadeaProfileSmoke {
         precondition(YadeaDisplayArea.saved(for: six, defaults: defaults) == sixDefault)
         precondition(YadeaDisplayArea.saved(for: five, defaults: defaults) == .init())
         print("Yadea 4.3/5/6/7-inch geometry and negotiated dimensions passed")
+    }
+
+    private static func checkFraming() {
+        // #9: 800×384 CarPlay source, 800×480 negotiated display. Core Image uses a bottom-left origin.
+        let panel = CGRect(x: 0, y: 0, width: 800, height: 480)
+        let source = CGRect(x: 12, y: 30, width: 800, height: 384)
+        func frame(_ zoom: Int, _ vertical: Int) -> CGRect {
+            let framing = YadeaFraming(scalePercent: zoom, verticalPercent: vertical)
+            return source.applying(framing.transform(source: source, viewport: panel, fitInside: false))
+        }
+        precondition(frame(80, 0) == CGRect(x: 0, y: 48, width: 800, height: 384))
+        precondition(frame(80, -100).maxY == panel.maxY && frame(80, 100).minY == panel.minY)
+        precondition(abs(frame(80, -58).minY - 75.84) < 0.001)
+        precondition(frame(100, 0) == CGRect(x: -100, y: 0, width: 1000, height: 480))
+        precondition(frame(110, -100).minY == 0 && frame(110, 100).minY == -48)
+        let normal = YadeaFraming()
+        precondition(normal.transform(source: panel, viewport: panel, fitInside: false).isIdentity)
+        let inset = CGRect(x: 10, y: 20, width: 600, height: 400)
+        let fitted = source.applying(normal.transform(source: source, viewport: inset, fitInside: true))
+        precondition(fitted == CGRect(x: 10, y: 76, width: 600, height: 288))
     }
 }

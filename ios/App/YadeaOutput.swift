@@ -4,24 +4,6 @@ import Darwin
 import Foundation
 import ImageIO
 
-/// 铺满全屏的取景参数。
-///
-/// 仪表回报的可投区比整块面板矮（800×384 vs 800×480），按「等比铺满 + 居中裁切」送整高，
-/// 再用这两个值微调：缩放决定画面放多大，偏移决定裁掉的上边多还是下边多。
-struct YadeaFraming: Equatable {
-    /// 100 = 刚好铺满目标框；< 100 画面缩小（四周留黑）；> 100 further 放大（裁掉更多）。
-    var scalePercent: Int = 100
-    /// -100 贴顶、0 居中、100 贴底。
-    var verticalPercent: Int = 0
-
-    static let scaleRange = 60...150
-    static let verticalRange = -100...100
-
-    var scaleFactor: CGFloat { CGFloat(scalePercent) / 100 }
-    /// 0…1：0 保留顶部（裁底部），0.5 上下均分，1 保留底部（裁顶部）。
-    var bias: CGFloat { CGFloat(verticalPercent + 100) / 200 }
-}
-
 /// 雅迪仪表投屏输出模块。
 ///
 /// 与九号/台铃/极核不同，雅迪走的是「TCP 8888 控制通道 + UDP 8889 图片通道」，
@@ -713,26 +695,12 @@ final class YadeaOutput {
             return nil
         }
 
-        /// 铺满目标区域后按取景参数裁切，避免黑边；滑块可微调缩放与上下位置。
-        ///
-        /// 仪表屏可投区是 800×384（≈2.08:1），而 CarPlay 请求的是 800×480（16:9），
-        /// 等比「适配」会在左右各留 80px 黑边（合计占宽 20%），观感很差。
-        /// 这里按「填充」缩放（`max`）后再裁，基准比例就是铺满；缩放滑块在此基础上再放大或缩小，
-        /// 上下偏移滑块决定溢出的高度保留顶部还是底部。
         private func fittedImage(_ source: CIImage, width: Int, height: Int, area: CGRect,
                                  framing: YadeaFraming, fitInside: Bool) -> CIImage {
-            let w = area.width, h = area.height
-            let sx = w / source.extent.width, sy = h / source.extent.height
-            let scale = (fitInside ? min(sx, sy) : max(sx, sy)) * framing.scaleFactor
-            let scaled = source.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-            let overflowY = scaled.extent.height - h
-            // 溢出时按偏移比例分配；缩得比目标框还小时（溢出为负）让它在垂直方向居中。
-            let offsetY = overflowY > 0 ? -overflowY * framing.bias : overflowY / 2
-            let positioned = scaled.transformed(by: CGAffineTransform(
-                translationX: area.minX + (w - scaled.extent.width) / 2 - scaled.extent.minX,
-                y: CGFloat(height) - area.maxY + offsetY - scaled.extent.minY))
             let bounds = CGRect(x: 0, y: 0, width: width, height: height)
-            let viewport = CGRect(x: area.minX, y: CGFloat(height) - area.maxY, width: w, height: h)
+            let viewport = CGRect(x: area.minX, y: bounds.height - area.maxY, width: area.width, height: area.height)
+            let transform = framing.transform(source: source.extent, viewport: viewport, fitInside: fitInside)
+            let positioned = source.transformed(by: transform)
             return positioned.cropped(to: viewport).composited(over: CIImage(color: .black)).cropped(to: bounds)
         }
 
